@@ -1,0 +1,27 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# Environment
+.env
+
+# Local data
+data/
+*.db
+*.db-shm
+*.db-wal
+
+# AI models
+*.onnx
+*.pt
+*.gguf
+
+# Frontend
+node_modules/
+dist/
+
+# IDE
+.vscode/
+.idea/

@@ -1,0 +1,52 @@
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI
+from sqlalchemy import text
+
+from src.core.config import APP_NAME
+from src.database.init_db import init_db
+from src.database.connection import (
+    engine,
+    AsyncSessionLocal
+)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+
+    try:
+        await init_db()
+        print("Database initialized successfully.")
+
+        yield
+
+    finally:
+        await engine.dispose()
+        print("Database connection closed.")
+
+
+app = FastAPI(
+    title=APP_NAME,
+    version="0.1.0",
+    lifespan=lifespan
+)
+
+
+@app.get("/")
+async def root():
+    return {
+        "application": APP_NAME,
+        "status": "running"
+    }
+
+
+@app.get("/health")
+async def health():
+
+    async with AsyncSessionLocal() as session:
+        await session.execute(text("SELECT 1"))
+
+    return {
+        "status": "healthy",
+        "database": "connected"
+    }
