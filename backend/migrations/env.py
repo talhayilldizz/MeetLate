@@ -1,13 +1,9 @@
 from logging.config import fileConfig
-
 from alembic import context
 from sqlalchemy import create_engine, pool
-
 from src.core.config import DATABASE_URL, create_directories
 from src.database.base import Base
-
 import src.models
-
 
 config = context.config
 
