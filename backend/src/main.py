@@ -12,6 +12,7 @@ from src.database.connection import (
 from src.routers.settings_router import router as settings_router
 from src.routers.sessions_router import router as session_router
 from src.routers.transcript_router import router as transcript_router
+from src.routers.translation_router import router as translation_router
 
 
 @asynccontextmanager
@@ -36,6 +37,7 @@ app = FastAPI(
 app.include_router(settings_router)
 app.include_router(session_router)
 app.include_router(transcript_router)
+app.include_router(translation_router)
 
 
 @app.get("/")

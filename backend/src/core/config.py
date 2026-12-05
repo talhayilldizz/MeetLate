@@ -46,3 +46,11 @@ def create_directories():
     WEIGHTS_DIR.mkdir(
         parents=True, exist_ok=True
     )
+
+OLLAMA_BASE_URL = os.getenv(
+    "OLLAMA_BASE_URL",
+    "http://127.0.0.1:11434"
+)
+OLLAMA_TIMEOUT = float(
+    os.getenv("OLLAMA_TIMEOUT", "120")
+)
