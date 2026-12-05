@@ -10,6 +10,7 @@ from src.database.connection import (
     AsyncSessionLocal
 )
 from src.routers.settings_router import router as settings_router
+from src.routers.sessions_router import router as session_router
 
 
 @asynccontextmanager
@@ -32,6 +33,7 @@ app = FastAPI(
     lifespan=lifespan
 )
 app.include_router(settings_router)
+app.include_router(session_router)
 
 
 @app.get("/")
