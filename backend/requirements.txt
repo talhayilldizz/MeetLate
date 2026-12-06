@@ -9,3 +9,4 @@ httpx
 faster-whisper
 python-multipart
 numpy
+piper-tts>=1.3,<2

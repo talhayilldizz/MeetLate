@@ -65,3 +65,6 @@ STT_CPU_THREADS = int(
     os.getenv("STT_CPU_THREADS", "4")
 )
 STT_MODEL_DIR = WEIGHTS_DIR / "whisper"
+
+TTS_DEVICE = os.getenv("TTS_DEVICE", "cpu")
+TTS_MODELS_DIR = WEIGHTS_DIR / "tts"
