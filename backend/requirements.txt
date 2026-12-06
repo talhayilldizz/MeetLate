@@ -6,3 +6,6 @@ alembic
 pydantic
 pydantic-settings
 httpx
+faster-whisper
+python-multipart
+numpy

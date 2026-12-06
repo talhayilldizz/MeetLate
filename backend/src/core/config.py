@@ -54,3 +54,14 @@ OLLAMA_BASE_URL = os.getenv(
 OLLAMA_TIMEOUT = float(
     os.getenv("OLLAMA_TIMEOUT", "120")
 )
+
+
+STT_DEVICE = os.getenv("STT_DEVICE", "cpu")
+STT_COMPUTE_TYPE = os.getenv(
+    "STT_COMPUTE_TYPE",
+    "int8"
+)
+STT_CPU_THREADS = int(
+    os.getenv("STT_CPU_THREADS", "4")
+)
+STT_MODEL_DIR = WEIGHTS_DIR / "whisper"

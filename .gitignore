@@ -25,3 +25,35 @@ dist/
 # IDE
 .vscode/
 .idea/
+
+
+# Model weights
+data/weights/*
+!data/weights/.gitkeep
+
+# Database
+data/database/*
+!data/database/.gitkeep
+
+# Meeting documents
+data/meetings/*
+!data/meetings/.gitkeep
+
+# Database backups
+data/database_backup/
+
+# Environment
+.env
+
+# AI model files
+*.bin
+*.onnx
+*.onnx.json
+*.gguf
+*.pt
+*.safetensors
+
+# Cache
+.cache/
+__pycache__/
+*.pyc
