@@ -15,6 +15,7 @@ from src.routers.transcript_router import router as transcript_router
 from src.routers.translation_router import router as translation_router
 from src.routers.stt_router import router as stt_router
 from src.routers.tts_router import router as tts_router
+from src.routers.pipeline_router import router as pipeline_router
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -41,6 +42,7 @@ app.include_router(transcript_router)
 app.include_router(translation_router)
 app.include_router(stt_router)
 app.include_router(tts_router)
+app.include_router(pipeline_router)
 
 
 @app.get("/")
