@@ -41,7 +41,7 @@ class QwenEngine:
             ],
             "stream" : False,
             "think" : False,
-            "keep_alive" : "30m",
+            "keep_alive": -1,
             "options" : {
                 "temperature": 0.1,
                 "num_ctx": 4096,

@@ -1,10 +1,13 @@
 from fastapi import HTTPException
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
+
 from src.database.base import utc_now
 from src.models.session import MeetingSession
 from src.models.settings import Settings
 from src.schemas.sessions_schema import SessionCreate
+from src.runtime.model_manager import model_manager
+
 
 class SessionController:
 
@@ -13,82 +16,103 @@ class SessionController:
         db: AsyncSession,
         data: SessionCreate
     ):
-        await db.execute(text("BEGIN IMMEDIATE"))
-        active_session = await SessionController.get_active_session(db)
+        try:
+            await db.execute(text("BEGIN IMMEDIATE"))
 
-        if active_session is not None:
-            raise HTTPException(
-                status_code=409,
-                detail="There is already an active session"
+            active_session = await SessionController.get_active_session(db)
+
+            if active_session is not None:
+                raise HTTPException(
+                    status_code=409,
+                    detail="There is already an active session"
+                )
+
+            settings = await db.get(Settings, 1)
+
+            if settings is None:
+                raise HTTPException(
+                    status_code=404,
+                    detail="Settings not found"
+                )
+
+            source_language = (
+                data.source_language
+                if data.source_language is not None
+                else settings.source_language
             )
 
-        settings = await db.get(Settings, 1)
-        if settings is None:
-            raise HTTPException(
-                status_code=404,
-                detail="Settings not found"
+            target_language = (
+                data.target_language
+                if data.target_language is not None
+                else settings.target_language
             )
 
-        source_language = (
-            data.source_language
-            if data.source_language is not None
-            else settings.source_language
-        )
-
-        target_language = (
-            data.target_language
-            if data.target_language is not None
-            else settings.target_language
-        )
-
-        save_transcript = (
-            data.save_transcript
-            if data.save_transcript is not None
-            else settings.save_transcript
-        )
-
-        generate_report = (
-            data.generate_report
-            if data.generate_report is not None
-            else settings.auto_generate_report
-        )
-
-        if not source_language.strip() or not target_language.strip():
-            raise HTTPException(
-                status_code=400,
-                detail="Languages cannot be empty"
+            save_transcript = (
+                data.save_transcript
+                if data.save_transcript is not None
+                else settings.save_transcript
             )
 
-        if source_language == target_language:
-            raise HTTPException(
-                status_code=400,
-                detail="Source and target languages must be different"
+            generate_report = (
+                data.generate_report
+                if data.generate_report is not None
+                else settings.auto_generate_report
             )
 
-        if generate_report == 1 and save_transcript == 0:
-            raise HTTPException(
-                status_code=400,
-                detail="Transcript saving must be enabled for reports"
+            if not source_language.strip() or not target_language.strip():
+                raise HTTPException(
+                    status_code=400,
+                    detail="Languages cannot be empty"
+                )
+
+            if source_language == target_language:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Source and target languages must be different"
+                )
+
+            if generate_report == 1 and save_transcript == 0:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Transcript saving must be enabled for reports"
+                )
+
+            # Model readiness kontrolü
+            if not model_manager.is_ready_for(
+                stt_model=settings.stt_model,
+                llm_model=settings.llm_model,
+                source_language=source_language,
+                target_language=target_language
+            ):
+                raise HTTPException(
+                    status_code=503,
+                    detail="AI models are not ready for this meeting"
+                )
+
+            session = MeetingSession(
+                title=data.title,
+                source_language=source_language,
+                target_language=target_language,
+                save_transcript=save_transcript,
+                generate_report=generate_report,
+                status="active"
             )
 
-        session = MeetingSession(
-            title=data.title,
-            source_language=source_language,
-            target_language=target_language,
-            save_transcript=save_transcript,
-            generate_report=generate_report,
-            status="active"
-        )
+            db.add(session)
 
-        db.add(session)
+            await db.commit()
 
-        await db.commit()
+        except Exception:
+            await db.rollback()
+            raise
+
         await db.refresh(session)
 
         return session
 
     @staticmethod
     async def get_active_session(db: AsyncSession):
+
         statement = (
             select(MeetingSession)
             .where(MeetingSession.status == "active")
@@ -96,15 +120,18 @@ class SessionController:
         )
 
         result = await db.execute(statement)
+
         return result.scalar_one_or_none()
 
     @staticmethod
     async def get_sessions(db: AsyncSession):
+
         statement = select(MeetingSession).order_by(
             MeetingSession.id.desc()
         )
 
         result = await db.execute(statement)
+
         return result.scalars().all()
 
     @staticmethod
@@ -112,6 +139,7 @@ class SessionController:
         db: AsyncSession,
         session_id: int
     ):
+
         session = await db.get(MeetingSession, session_id)
 
         if session is None:
@@ -127,19 +155,30 @@ class SessionController:
         db: AsyncSession,
         session_id: int
     ):
-        await db.execute(text("BEGIN IMMEDIATE"))
-        session = await SessionController.get_session(
-            db,
-            session_id
-        )
-        if session.status != "active":
-            raise HTTPException(
-                status_code=409,
-                detail="Session is not active"
-            )
-        session.status = "completed"
-        session.ended_at = utc_now()
 
-        await db.commit()
+        try:
+            await db.execute(text("BEGIN IMMEDIATE"))
+
+            session = await SessionController.get_session(
+                db,
+                session_id
+            )
+
+            if session.status != "active":
+                raise HTTPException(
+                    status_code=409,
+                    detail="Session is not active"
+                )
+
+            session.status = "completed"
+            session.ended_at = utc_now()
+
+            await db.commit()
+
+        except Exception:
+            await db.rollback()
+            raise
+
         await db.refresh(session)
+
         return session

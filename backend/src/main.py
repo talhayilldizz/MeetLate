@@ -16,19 +16,57 @@ from src.routers.translation_router import router as translation_router
 from src.routers.stt_router import router as stt_router
 from src.routers.tts_router import router as tts_router
 from src.routers.pipeline_router import router as pipeline_router
+from src.routers.model_router import router as model_router
+
+import asyncio
+import logging
+
+from contextlib import suppress, asynccontextmanager
+
+from src.database.connection import AsyncSessionLocal
+from src.controllers.model_controller import ModelController
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s | %(levelname)s | %(name)s | %(message)s"
+)
+
+logger = logging.getLogger(__name__)
+async def preload_on_startup():
+    try:
+        async with AsyncSessionLocal() as db:
+            await ModelController.preload(db)
+
+    except Exception:
+        logger.exception(
+            "Automatic model preparation failed"
+        )
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    await init_db()
+    preload_task = asyncio.create_task(
+        preload_on_startup()
+    )
+
+    app.state.preload_task = preload_task
 
     try:
-        await init_db()
-        print("Database initialized successfully.")
 
         yield
 
     finally:
+
+        # Uygulama kapanırken hazırlık görevini durdur
+        if not preload_task.done():
+
+            preload_task.cancel()
+
+            with suppress(asyncio.CancelledError):
+
+                await preload_task
+
         await engine.dispose()
-        print("Database connection closed.")
 
 
 app = FastAPI(
@@ -43,6 +81,8 @@ app.include_router(translation_router)
 app.include_router(stt_router)
 app.include_router(tts_router)
 app.include_router(pipeline_router)
+app.include_router(model_router)
+
 
 
 @app.get("/")
