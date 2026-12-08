@@ -5,6 +5,7 @@ from copy import deepcopy
 
 from src.runtime.model_status import ModelStatus
 from src.runtime.model_preloader import ModelPreloader
+from src.engines.translation.qwen_engine import QwenEngine
 
 
 logger = logging.getLogger(__name__)
@@ -113,6 +114,27 @@ class ModelManager:
                 )
 
                 raise
+
+    async def shutdown(self) -> None:
+        async with self._lock:
+            configuration = self._configuration
+            self._status = ModelStatus.UNLOADING
+            logger.info("Releasing AI model resources")
+            try:
+                if configuration is not None:
+                    await QwenEngine.unload(
+                        model=configuration["llm_model"]
+                    )
+                    logger.info("LLM unloaded from Ollama")
+
+            except Exception:
+                logger.exception("Model unloading failed")
+
+            finally:
+                self._configuration = None
+                self._metrics = None
+                self._error = None
+                self._status = ModelStatus.IDLE
 
 
 model_manager = ModelManager()

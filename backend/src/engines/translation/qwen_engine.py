@@ -70,6 +70,25 @@ class QwenEngine:
         return translated_text
 
     @staticmethod
+    async def unload(model: str) -> None:
+        async with httpx.AsyncClient(
+            timeout=5.0,
+            trust_env=False
+        ) as client:
+
+            response = await client.post(
+                f"{OLLAMA_BASE_URL.rstrip('/')}/api/generate",
+                json={
+                    "model": model,
+                    "prompt": "",
+                    "stream": False,
+                    "keep_alive": 0
+                }
+            )
+
+        response.raise_for_status()
+
+    @staticmethod
     async def get_models():
         async with httpx.AsyncClient(
             timeout=10,

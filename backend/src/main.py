@@ -17,6 +17,7 @@ from src.routers.stt_router import router as stt_router
 from src.routers.tts_router import router as tts_router
 from src.routers.pipeline_router import router as pipeline_router
 from src.routers.model_router import router as model_router
+from src.runtime.model_manager import model_manager
 
 import asyncio
 import logging
@@ -48,26 +49,21 @@ async def lifespan(app: FastAPI):
     preload_task = asyncio.create_task(
         preload_on_startup()
     )
-
     app.state.preload_task = preload_task
-
     try:
-
         yield
 
     finally:
-
-        # Uygulama kapanırken hazırlık görevini durdur
         if not preload_task.done():
-
             preload_task.cancel()
-
             with suppress(asyncio.CancelledError):
-
                 await preload_task
 
-        await engine.dispose()
+        try:
+            await model_manager.shutdown()
 
+        finally:
+            await engine.dispose()
 
 app = FastAPI(
     title=APP_NAME,
