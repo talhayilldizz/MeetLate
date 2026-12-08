@@ -7,6 +7,7 @@ from src.models.session import MeetingSession
 from src.models.settings import Settings
 from src.schemas.sessions_schema import SessionCreate
 from src.runtime.model_manager import model_manager
+from src.runtime.connection_manager import connection_manager
 
 
 class SessionController:
@@ -178,6 +179,10 @@ class SessionController:
         except Exception:
             await db.rollback()
             raise
+
+        # Toplantıya ait WebSocket bağlantılarına
+        # kapanma sinyali gönder
+        connection_manager.request_stop(session_id)
 
         await db.refresh(session)
 
