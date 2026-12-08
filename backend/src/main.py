@@ -18,14 +18,12 @@ from src.routers.tts_router import router as tts_router
 from src.routers.pipeline_router import router as pipeline_router
 from src.routers.model_router import router as model_router
 from src.runtime.model_manager import model_manager
-
 import asyncio
 import logging
-
 from contextlib import suppress, asynccontextmanager
-
 from src.database.connection import AsyncSessionLocal
 from src.controllers.model_controller import ModelController
+from src.routers.streaming_router import router as streaming_router
 
 logging.basicConfig(
     level=logging.INFO,
@@ -78,6 +76,7 @@ app.include_router(stt_router)
 app.include_router(tts_router)
 app.include_router(pipeline_router)
 app.include_router(model_router)
+app.include_router(streaming_router)
 
 
 
