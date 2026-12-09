@@ -98,3 +98,50 @@ class TranscriptController:
             )
 
         return transcript
+
+    @staticmethod
+    async def save_streaming_transcript(
+        db: AsyncSession,
+        session_id: int,
+        direction: str,
+        original_text: str,
+        translated_text: str,
+        start_ms: int,
+        end_ms: int
+    ) -> int | None:
+        try:
+            await db.execute(text("BEGIN IMMEDIATE"))
+            session = await db.get(
+                MeetingSession,
+                session_id
+            )
+
+            if(
+                session is None
+                or session.status != "active"
+                or not session.save_transcript
+            ):
+                await db.rollback()
+                return None
+
+            transcript = Transcript(
+                session_id=session_id,
+                direction=direction,
+                speaker_label=(
+                    "self"
+                    if direction == "outgoing"
+                    else "peer"
+                ),
+                original_text=original_text,
+                translated_text=translated_text,
+                start_ms=start_ms,
+                end_ms=end_ms
+            )
+            db.add(transcript)
+            await db.flush()
+            transcript_id = transcript.id
+            await db.commit()
+            return transcript_id
+        except Exception:
+            await db.rollback()
+            raise

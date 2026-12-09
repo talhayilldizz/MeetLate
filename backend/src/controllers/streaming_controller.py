@@ -9,6 +9,10 @@ from src.runtime.model_manager import model_manager
 from src.runtime.connection_manager import connection_manager
 from src.pipelines.streaming_pipeline import StreamingPipeline
 from src.pipelines.streaming_queue import StreamingQueue
+from datetime import datetime, timezone
+from src.controllers.transcript_controller import (
+    TranscriptController
+)
 
 
 logger = logging.getLogger(__name__)
@@ -127,6 +131,15 @@ class StreamingController:
                 session.save_transcript
             )
 
+            session_started_at = datetime.fromisoformat(
+                session.started_at
+            )
+
+            if session_started_at.tzinfo is None:
+                session_started_at = session_started_at.replace(
+                    tzinfo=timezone.utc
+                )
+
         # Her bağlantı için bağımsız pipeline
         pipeline = StreamingPipeline(
             session_id=session_id,
@@ -141,6 +154,7 @@ class StreamingController:
         )
 
         send_lock = asyncio.Lock()
+        stream_offset_ms: int | None =None
 
         async def send_event(event: dict):
             async with send_lock:
@@ -152,6 +166,50 @@ class StreamingController:
                 "translated_audio",
                 None
             )
+
+            if result["type"] == "translation_completed":
+                offset = stream_offset_ms or 0  
+                session_start_ms = (
+                    offset + result["start_ms"]
+                )
+
+                session_end_ms = (
+                    offset + result["end_ms"]
+                )
+
+                metadata["session_start_ms"] = session_start_ms
+                metadata["session_end_ms"] = session_end_ms
+                metadata["transcript_id"] = None
+                metadata["transcript_saved"] = False
+
+                if save_transcript:
+                    try:
+                        async with AsyncSessionLocal() as db:
+                            transcript_id = await (
+                                TranscriptController.save_streaming_transcript(
+                                    db=db,
+                                    session_id=session_id,
+                                    direction=direction,
+                                    original_text=result["original_text"],
+                                    translated_text=result["translated_text"],
+                                    start_ms=session_start_ms,
+                                    end_ms=session_end_ms
+                                )
+                            )
+
+                        metadata["transcript_id"] = transcript_id
+                        metadata["transcript_saved"] = (
+                            transcript_id is not None
+                        )
+
+                    except Exception:
+                        logger.exception(
+                            "Streaming transcript could not be saved"
+                        )
+
+                        metadata["transcript_error"] = (
+                            "Transcript could not be saved"
+                        )
 
             async with send_lock:
                 if audio is not None:
@@ -191,29 +249,41 @@ class StreamingController:
                 await send_event(event)
 
         async def receive_audio():
+            nonlocal stream_offset_ms
             while True:
                 message = await websocket.receive()
 
                 if message["type"] == "websocket.disconnect":
                     return False
-
                 pcm = message.get("bytes")
 
                 if pcm is not None:
                     if len(pcm) != 1024:
                         await send_event({
-                            "type": "error",
-                            "error": "Expected 1024 bytes"
+                            "type" : "error",
+                            "error":"Expected 1024 bytes"
                         })
+
                         continue
+
+                    if stream_offset_ms is None:
+                        elapsed_ms = (
+                            datetime.now(timezone.utc)
+                            - session_started_at
+                        ).total_seconds() * 1000
+
+                        stream_offset_ms = max(
+                            0,
+                            int(elapsed_ms - 32)
+                        )
+
                     event = pipeline.process_frame(pcm)
                     await handle_event(event)
-                elif message.get("text") == "stop":
 
+                elif message.get("text") == "stop":
                     await handle_event(
                         pipeline.flush()
                     )
-
                     await asyncio.wait_for(
                         queue.join(),
                         timeout=120
