@@ -85,7 +85,7 @@ class ResultHandler:
             async with AsyncSessionLocal() as db:
 
                 transcript_id = await (
-                    TranscriptController.save_streaming_transcript(
+                    TranscriptController.save_translated_transcript(
                         db=db,
                         session_id=self._session_id,
                         direction=self._direction,

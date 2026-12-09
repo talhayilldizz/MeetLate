@@ -1,18 +1,25 @@
 from datetime import datetime, timezone
+
 from fastapi import HTTPException, Response, UploadFile
-from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
+
 from src.models.session import MeetingSession
 from src.models.settings import Settings
-from src.models.transcript import Transcript
+
 from src.schemas.pipeline_schema import PipelineRequest
+
 from src.pipelines.context import PipelineContext
 from src.pipelines.speech_to_speech_pipeline import (
     SpeechToSpeechPipeline
 )
 
+from src.controllers.transcript_controller import (
+    TranscriptController
+)
+
 
 class PipelineController:
+
     MAX_FILE_SIZE = 10 * 1024 * 1024
 
     @staticmethod
@@ -21,7 +28,9 @@ class PipelineController:
         file: UploadFile,
         data: PipelineRequest
     ):
+
         received_at = datetime.now(timezone.utc)
+
         session = await db.get(
             MeetingSession,
             data.session_id
@@ -67,7 +76,9 @@ class PipelineController:
                 tzinfo=timezone.utc
             )
 
+        # Inference sırasında DB transaction'ı açık kalmasın
         await db.rollback()
+
         try:
             audio_bytes = await file.read(
                 PipelineController.MAX_FILE_SIZE + 1
@@ -89,34 +100,45 @@ class PipelineController:
 
         context.audio_bytes = audio_bytes
 
-        
+        # Speech-to-Speech Pipeline
         try:
+
             context, metrics = await SpeechToSpeechPipeline.run(
                 context
             )
+
         except FileNotFoundError as error:
+
             raise HTTPException(
                 status_code=503,
                 detail=str(error)
             ) from error
 
         except ValueError as error:
+
             raise HTTPException(
                 status_code=400,
                 detail=str(error)
             ) from error
 
         except Exception as error:
+
             raise HTTPException(
                 status_code=500,
                 detail="Audio translation failed"
             ) from error
 
+        # Transcript kaydı
         transcript_id = None
+
         if context.save_transcript:
+
             if data.start_ms is not None:
+
                 start_ms = data.start_ms
+
             else:
+
                 elapsed_ms = int(
                     (received_at - session_started_at)
                     .total_seconds() * 1000
@@ -126,50 +148,23 @@ class PipelineController:
                     0,
                     elapsed_ms - context.duration_ms
                 )
+
             end_ms = start_ms + context.duration_ms
-            try:
-                await db.execute(text("BEGIN IMMEDIATE"))
-                active_session = await db.get(
-                    MeetingSession,
-                    context.session_id,
-                    populate_existing=True
+
+            transcript_id = await (
+                TranscriptController.save_translated_transcript(
+                    db=db,
+                    session_id=context.session_id,
+                    direction=context.direction,
+                    original_text=context.original_text,
+                    translated_text=context.translated_text,
+                    start_ms=start_ms,
+                    end_ms=end_ms,
+                    require_active=True
                 )
-                if (
-                    active_session is None
-                    or active_session.status != "active"
-                ):
-                    raise HTTPException(
-                        status_code=409,
-                        detail="Session is no longer active"
-                    )
+            )
 
-                if active_session.save_transcript:
-                    transcript = Transcript(
-                        session_id=context.session_id,
-                        direction=context.direction,
-                        speaker_label=(
-                            "self"
-                            if context.direction == "outgoing"
-                            else "peer"
-                        ),
-                        original_text=context.original_text,
-                        translated_text=context.translated_text,
-                        start_ms=start_ms,
-                        end_ms=end_ms,
-                        created_at=datetime.now(
-                            timezone.utc
-                        ).isoformat()
-                    )
-                    db.add(transcript)
-                    await db.flush()
-                    transcript_id = transcript.id
-                await db.commit()
-
-            except Exception:
-                await db.rollback()
-                raise
-
-        
+        # Response headers
         headers = {
             "X-Session-Id": str(context.session_id),
             "X-Direction": context.direction,
@@ -187,6 +182,7 @@ class PipelineController:
         }
 
         if transcript_id is not None:
+
             headers["X-Transcript-Id"] = str(transcript_id)
 
         return Response(

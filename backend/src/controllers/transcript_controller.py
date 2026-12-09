@@ -1,8 +1,11 @@
 from fastapi import HTTPException
+
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
+
 from src.models.transcript import Transcript
 from src.models.session import MeetingSession
+
 from src.schemas.transcript_schema import TranscriptCreate
 
 
@@ -14,38 +17,50 @@ class TranscriptController:
         data: TranscriptCreate
     ):
 
-        await db.execute(text("BEGIN IMMEDIATE"))
+        try:
 
-        session = await db.get(
-            MeetingSession,
-            data.session_id
-        )
+            await db.execute(text("BEGIN IMMEDIATE"))
 
-        if session is None:
-            raise HTTPException(
-                status_code=404,
-                detail="Session not found"
+            session = await db.get(
+                MeetingSession,
+                data.session_id,
+                populate_existing=True
             )
 
-        if session.status != "active":
-            raise HTTPException(
-                status_code=409,
-                detail="Session is not active"
+            if session is None:
+
+                raise HTTPException(
+                    status_code=404,
+                    detail="Session not found"
+                )
+
+            if session.status != "active":
+
+                raise HTTPException(
+                    status_code=409,
+                    detail="Session is not active"
+                )
+
+            if not session.save_transcript:
+
+                raise HTTPException(
+                    status_code=403,
+                    detail="Transcript saving is disabled"
+                )
+
+            transcript = Transcript(
+                **data.model_dump()
             )
 
-        if session.save_transcript == 0:
-            raise HTTPException(
-                status_code=403,
-                detail="Transcript saving is disabled"
-            )
+            db.add(transcript)
 
-        transcript = Transcript(
-            **data.model_dump()
-        )
+            await db.commit()
 
-        db.add(transcript)
+        except Exception:
 
-        await db.commit()
+            await db.rollback()
+            raise
+
         await db.refresh(transcript)
 
         return transcript
@@ -62,6 +77,7 @@ class TranscriptController:
         )
 
         if session is None:
+
             raise HTTPException(
                 status_code=404,
                 detail="Session not found"
@@ -92,6 +108,7 @@ class TranscriptController:
         )
 
         if transcript is None:
+
             raise HTTPException(
                 status_code=404,
                 detail="Transcript not found"
@@ -100,30 +117,52 @@ class TranscriptController:
         return transcript
 
     @staticmethod
-    async def save_streaming_transcript(
+    async def save_translated_transcript(
         db: AsyncSession,
         session_id: int,
         direction: str,
         original_text: str,
         translated_text: str,
         start_ms: int,
-        end_ms: int
+        end_ms: int,
+        require_active: bool = False
     ) -> int | None:
+
         try:
+
             await db.execute(text("BEGIN IMMEDIATE"))
+
             session = await db.get(
                 MeetingSession,
-                session_id
+                session_id,
+                populate_existing=True
             )
 
-            if(
+            # Toplantının aktifliğini kontrol et
+            if (
                 session is None
                 or session.status != "active"
-                or not session.save_transcript
             ):
+
+                if require_active:
+
+                    raise HTTPException(
+                        status_code=409,
+                        detail="Session is no longer active"
+                    )
+
                 await db.rollback()
+
                 return None
 
+            # Kullanıcının kayıt iznini kontrol et
+            if not session.save_transcript:
+
+                await db.rollback()
+
+                return None
+
+            # Transcript kaydını oluştur
             transcript = Transcript(
                 session_id=session_id,
                 direction=direction,
@@ -137,11 +176,18 @@ class TranscriptController:
                 start_ms=start_ms,
                 end_ms=end_ms
             )
+
             db.add(transcript)
+
             await db.flush()
+
             transcript_id = transcript.id
+
             await db.commit()
+
             return transcript_id
+
         except Exception:
+
             await db.rollback()
             raise
