@@ -97,6 +97,248 @@ LocalSpeak/                       # Depo/klasör adı farklı olabilir; ürün: 
 
 Backend'de service katmanı kullanılmaz. Router → controller; model/schema veri sözleşmelerini, engines model çağrılarını, pipelines AI akışını, streaming ise canlı bağlantı yaşam döngüsünü yönetir. `StreamingPipeline` hem controller'dan hem tarayıcıdan bağımsız kalır. İki yöndeki bağlantılar aynı oturum kimliğini kullanır; her yönün kendi buffer ve kuyruğu vardır.
 
+## Veritabanı mimarisi
+
+Meetlate, yerel ve sunucusuz veri saklama için **SQLite** kullanır. Ayrı bir PostgreSQL veya MSSQL sunucusu kurulması gerekmez. Python tarafında asenkron SQLAlchemy ve `aiosqlite`, şema sürümlerini yönetmek için Alembic kullanılır.
+
+| Bileşen | Görevi |
+|---|---|
+| `backend/src/database/` | Bağlantı, asenkron session yönetimi ve başlangıç işlemleri |
+| `backend/src/models/` | SQLAlchemy ORM modelleri |
+| `backend/src/schemas/` | HTTP istek ve yanıtlarının Pydantic şemaları |
+| `backend/src/controllers/` | İş kuralları ve veritabanı işlemleri |
+| `backend/migrations/` | Alembic şema değişiklikleri ve sürüm geçmişi |
+| `data/database/localspeak.db` | Windows üzerinde saklanan SQLite dosyası (repo köküne göre) |
+| `/data/database/localspeak.db` | Aynı dosyanın Docker içerisindeki yolu |
+
+`./data:/data` volume eşlemesi sayesinde veritabanı container yeniden oluşturulduğunda da bilgisayarda kalır. Model ağırlıkları ve rapor dosyaları SQLite içine gömülmez; ayrı yerel klasörlerde saklanır.
+
+### Tablolar ve ilişkiler (ERD)
+
+Mevcut proje şemasında beş uygulama tablosu bulunmaktadır. Alembic ayrıca migration sürümünü izlemek için kendi `alembic_version` tablosunu oluşturur.
+
+```mermaid
+erDiagram
+    sessions ||--o{ transcripts : contains
+    sessions ||--o{ reports : produces
+    sessions ||--o{ agent_runs : tracks
+    sessions {
+        INTEGER id PK
+        TEXT title
+        TEXT source_language
+        TEXT target_language
+        TEXT started_at
+        TEXT ended_at
+        TEXT status
+        INTEGER save_transcript
+        INTEGER generate_report
+    }
+    transcripts {
+        INTEGER id PK
+        INTEGER session_id FK
+        TEXT direction
+        TEXT speaker_label
+        TEXT original_text
+        TEXT translated_text
+        INTEGER start_ms
+        INTEGER end_ms
+        TEXT created_at
+    }
+    reports {
+        INTEGER id PK
+        INTEGER session_id FK
+        TEXT title
+        TEXT format
+        TEXT file_path
+        TEXT status
+        TEXT created_at
+    }
+    agent_runs {
+        INTEGER id PK
+        INTEGER session_id FK
+        TEXT workflow_id
+        TEXT agent_name
+        TEXT status
+        TEXT result_json
+        TEXT error_message
+        TEXT started_at
+        TEXT ended_at
+    }
+    settings {
+        INTEGER id PK
+        TEXT source_language
+        TEXT target_language
+        TEXT microphone_device
+        TEXT meeting_input_device
+        TEXT speaker_device
+        TEXT virtual_mic_device
+        TEXT llm_model
+        TEXT stt_model
+        TEXT tts_config_json
+        TEXT output_directory
+        INTEGER save_transcript
+        INTEGER auto_generate_report
+    }
+```
+
+- `sessions` ana tablodur. Bir toplantının sıfır veya daha fazla transcript, rapor ve agent çalışma kaydı olabilir (1:N).
+- `settings` bağımsız, tek satırlı bir tablodur (`id = 1`); oturumlara foreign key ile bağlanmaz.
+- `session_id` alanları `sessions.id` değerine referans verir. ERD tasarımında `ON DELETE CASCADE` bulunur; bunun güncel migration'da da tanımlandığı doğrulanmalıdır. SQLite bağlantılarında `PRAGMA foreign_keys = ON` etkin olmalıdır. Cascade, yalnızca ilişkili veritabanı satırlarını kapsar; yerel rapor dosyalarını kendiliğinden silmez.
+- Tarihler UTC ISO 8601 biçiminde `TEXT`, boolean değerler `INTEGER` (0/1), JSON içerikleri `TEXT` olarak saklanır.
+
+### 1. `settings` — Uygulama ayarları
+
+Uygulamanın varsayılan dil, model, cihaz ve gizlilik ayarlarını tutar. Başlangıçta `id=1` olan satır yoksa oluşturulur; mevcut ayarlar korunur.
+
+| Alan | SQLite tipi | Açıklama |
+|---|---|---|
+| `id` | INTEGER (PK) | Tek satır; `1` |
+| `source_language` | TEXT | Kullanıcının dili; ör. `tr` |
+| `target_language` | TEXT | Karşı tarafın dili; ör. `en` |
+| `microphone_device` | TEXT | Mikrofon seçimi (boş olabilir) |
+| `meeting_input_device` | TEXT | Toplantı ses girişi seçimi (boş olabilir) |
+| `speaker_device` | TEXT | Fiziksel ses çıkışı seçimi (boş olabilir) |
+| `virtual_mic_device` | TEXT | Eski sanal cihaz yaklaşımından kalan, opsiyonel ayar |
+| `llm_model` | TEXT | Ollama model adı; varsayılan `qwen3:8b` |
+| `stt_model` | TEXT | Whisper modeli; varsayılan `small` |
+| `tts_config_json` | TEXT | TTS yapılandırması; JSON nesnesi olarak yorumlanır |
+| `output_directory` | TEXT | Yerel rapor/çıktı klasörü |
+| `save_transcript` | INTEGER | Varsayılan konuşma kaydı tercihi (0/1) |
+| `auto_generate_report` | INTEGER | Varsayılan otomatik rapor tercihi (0/1) |
+
+Ayarlar `GET /api/settings` ve `PATCH /api/settings` üzerinden yönetilir. Fiziksel cihaz ayarları Windows Audio Bridge yaklaşımıyla ilişkilidir; tarayıcı eklentisi tarayıcının kendi `deviceId` değerlerini kullanır. PortAudio ID'leri ve tarayıcı ID'leri birbirinin yerine geçmez. Eklenti için sanal mikrofon sürücüsü kurulması veya `virtual_mic_device` alanının doldurulması gerekmez. Eklentiye özgü kalıcı cihaz ayarları gerekirse ekipçe kararlaştırılır; mevcut DB şeması kendiliğinden değiştirilmez.
+
+### 2. `sessions` — Toplantı oturumları
+
+Her başlatılan toplantının bilgilerini ve kayıt tercihlerini saklar. Mevcut backend aynı anda yalnızca bir aktif toplantıya izin verir.
+
+| Alan | SQLite tipi | Açıklama |
+|---|---|---|
+| `id` | INTEGER (PK) | Toplantının benzersiz kimliği; WebSocket URL'sinde kullanılır |
+| `title` | TEXT | Toplantı başlığı |
+| `source_language` | TEXT | Kullanıcının toplantı dili |
+| `target_language` | TEXT | Karşı tarafın toplantı dili |
+| `started_at` | TEXT | Başlangıç tarihi, UTC |
+| `ended_at` | TEXT / NULL | Bitiş tarihi; aktifken boş |
+| `status` | TEXT | Ör. `active`, `completed`; diğer durumlar modelde tanımlanır |
+| `save_transcript` | INTEGER | Bu toplantının konuşmalarını kaydetme izni |
+| `generate_report` | INTEGER | Bu toplantı için rapor oluşturma tercihi |
+
+Oturum başlatılırken dil ve kayıt ayarları `settings` üzerinden alınabilir veya istekte açıkça belirtilebilir. Kaynak ve hedef dil farklı olmalıdır. Rapor üretimi için transcript izni gerekir. Modeller hazır değilse toplantı başlatılmaz. `incoming` ve `outgoing` akışları **aynı oturum ID'sini** kullanır; ayrı toplantı oluşturmaz.
+
+### 3. `transcripts` — Konuşma ve çeviri kayıtları
+
+Bir toplantıda algılanan konuşma segmentinin orijinal ve çevrilmiş metnini saklar. Canlı WebSocket ve dosya yükleme pipeline'ı ortak `TranscriptController.save_translated_transcript()` metodunu kullanır.
+
+| Alan | SQLite tipi | Açıklama |
+|---|---|---|
+| `id` | INTEGER (PK) | Konuşma kaydı kimliği |
+| `session_id` | INTEGER (FK) | İlgili toplantı |
+| `direction` | TEXT | `incoming` veya `outgoing` |
+| `speaker_label` | TEXT / NULL | Otomatik kayıtlarda `self` (kullanıcı) veya `peer` (karşı taraf) |
+| `original_text` | TEXT | Whisper tarafından algılanan metin |
+| `translated_text` | TEXT | Qwen tarafından çevrilen metin |
+| `start_ms` | INTEGER | Toplantının başlangıcına göre segment başlangıcı (ms) |
+| `end_ms` | INTEGER | Toplantının başlangıcına göre segment bitişi (ms) |
+| `created_at` | TEXT | Kaydın oluşturulma tarihi, UTC |
+
+Örnek: TR–EN toplantısında `outgoing` Türkçe → İngilizce, `incoming` İngilizce → Türkçe anlamına gelir. `peer` etiketi gerçek konuşmacı tanıma/diarization sonucu değildir; akış yönünü belirtir. Zaman alanları konuşmaları kronolojik sıralamak ve ileride rapordaki bulguları konuşma segmentlerine bağlamak için kullanılabilir. Streaming zamanları, ilk frame'in sunucuya ulaşmasına göre hesaplanan yaklaşık zamanlardır.
+
+`save_transcript=0` ise çeviri çalışmaya devam eder fakat otomatik transcript kaydı oluşturulmaz. Kayıt yapılmadan önce oturumun hâlâ aktif olduğu ve kayıt izninin geçerli olduğu transaction içinde kontrol edilir. Ham PCM frame'ler ve üretilen WAV dosyaları bu tabloya yazılmaz.
+
+### 4. `reports` — Toplantı raporları (planlanan kullanım)
+
+Toplantı sonrası üretilecek raporların metadata ve dosya yolu bilgilerini tutmak için tasarlanmıştır. Tablonun mevcut olması rapor üretim motorunun tamamlandığı anlamına gelmez.
+
+| Alan | SQLite tipi | Açıklama |
+|---|---|---|
+| `id` | INTEGER (PK) | Rapor kimliği |
+| `session_id` | INTEGER (FK) | Raporun ait olduğu toplantı |
+| `title` | TEXT | Rapor başlığı |
+| `format` | TEXT | Ör. `pdf`, `docx`, `txt`, `json`; gerçek izinli değerler ORM/migration'da tanımlanır |
+| `file_path` | TEXT | Yerel rapor dosyasının yolu; üretim öncesi boş olabilme durumu modele bağlıdır |
+| `status` | TEXT | Rapor üretim durumu |
+| `created_at` | TEXT | Rapor kaydının oluşturulma zamanı |
+
+Planlanan rapor içeriği toplantı özeti, kararlar, görevler ve ilgili transcript referanslarıdır. Üretilen belgeler `data/meetings/` altında tutulabilir; SQLite dosyanın içeriği yerine metadata ve yolu saklar.
+
+### 5. `agent_runs` — Agentic AI çalışma kayıtları (planlanan kullanım)
+
+Toplantı sonrası agent iş akışlarının izlenmesi için tasarlanmıştır. Canlı çeviri pipeline'ındaki Whisper/Qwen/Piper çağrıları bu agent iş akışının parçası değildir.
+
+| Alan | SQLite tipi | Açıklama |
+|---|---|---|
+| `id` | INTEGER (PK) | Agent çalışma kaydı kimliği |
+| `session_id` | INTEGER (FK) | İlgili toplantı |
+| `workflow_id` | TEXT | Aynı agent iş akışına ait çalışmaları gruplandıran kimlik |
+| `agent_name` | TEXT | Çalışan agent adı |
+| `status` | TEXT | Çalışma durumu |
+| `result_json` | TEXT / NULL | Yapılandırılmış agent sonucu |
+| `error_message` | TEXT / NULL | Hata bilgisi |
+| `started_at` | TEXT | Başlama zamanı |
+| `ended_at` | TEXT / NULL | Tamamlanma zamanı |
+
+Örneğin ileride özet, görev çıkarımı ve karar çıkarımı agent'ları aynı `workflow_id` ile ilişkilendirilebilir. Agentic AI ve RAG henüz tamamlanmadığından bu örnek bir hedef tasarımdır, çalışan özellik değildir.
+
+### Veritabanı hangi aşamada kullanılıyor?
+
+```mermaid
+flowchart TD
+    S[Uygulama başlangıcı] --> A[settings satırını hazırla]
+    A --> B[Modelleri preload et]
+    B --> C[Toplantı başlat: sessions]
+    C --> D[Incoming ve outgoing WebSocket]
+    D --> E[VAD / STT / LLM / TTS]
+    E --> F{Transcript izni var mı?}
+    F -->|Evet| G[Aktif oturumu tekrar kontrol et ve transcripts kaydı oluştur]
+    F -->|Hayır| H[Kaydetme]
+    G --> I[JSON ve WAV sonucunu istemciye ilet]
+    H --> I
+    I -. yeni konuşma .-> D
+    C --> J[REST stop: oturumu tamamla]
+    J -. planlanan .-> K[Agentic AI: agent_runs]
+    K -. planlanan .-> L[Rapor üretimi: reports]
+```
+
+Gerçek zamanlı inference boyunca veritabanı transaction'ı açık tutulmaz. SQLite yazma işlemlerinde `BEGIN IMMEDIATE` kullanılarak aktif oturum/kayıt izni kontrollerinin ve ilgili yazmanın aynı transaction içinde yapılması hedeflenir. Bağlantı kayıtları, model hazır olma durumu ve canlı ses kuyrukları çalışma zamanında bellekte tutulur.
+
+**Furkan için entegrasyon kuralı:** Tarayıcı eklentisi SQLite'a doğrudan erişmez. Oturum ve ayar işlemlerinde REST API, ses çevirisinde WebSocket kullanır. Transcript kaydı backend'in sorumluluğudur; eklenti aynı çeviriyi ayrıca DB'ye yazmaz. Rapor üretimi veya DB migration geliştirmesi ilk eklenti PoC'sinin kapsamı dışındadır.
+
+### Veritabanını kurma ve inceleme
+
+Backend kurulumu için aşağıdaki Alembic komutu, mevcut migration'ları yerel SQLite dosyasına uygular (Docker imajı ve `.env` hazırlanmış olmalıdır):
+
+```powershell
+docker compose run --rm backend alembic upgrade head
+```
+
+Çalışan backend'de migration sürümünü kontrol etmek için:
+
+```powershell
+docker compose exec backend alembic current
+docker compose exec backend alembic heads
+```
+
+Tablo yapısını yalnızca okuyarak görmek için (DB mevcut olmalıdır):
+
+```powershell
+docker compose exec backend python -c "import sqlite3; c=sqlite3.connect('file:/data/database/localspeak.db?mode=ro', uri=True); print('\n\n'.join(r[0] for r in c.execute('SELECT sql FROM sqlite_master WHERE type=? AND sql IS NOT NULL ORDER BY name', ('table',))))"
+```
+
+Alternatif olarak [DB Browser for SQLite](https://sqlitebrowser.org/) ile `data/database/localspeak.db` dosyasını açabilirsin. Uygulama çalışırken elle kayıt değiştirme; inceleme için salt okunur erişimi tercih et. Verileri görüntülemek için API de kullanılabilir:
+
+```powershell
+Invoke-RestMethod http://localhost:8000/api/settings
+Invoke-RestMethod http://localhost:8000/api/sessions
+# 10 yerine kendi toplantı ID'ni kullan.
+Invoke-RestMethod http://localhost:8000/api/transcripts/session/10 | ConvertTo-Json -Depth 5
+```
+
+Şema değişiklikleri ORM ve Alembic migration üzerinden yapılmalı, ekipçe incelenmeli ve ayrı bir geliştirme DB'sinde test edilmelidir. Mevcut veritabanı dosyasını silerek migration sorunlarını çözmeye çalışma. `data/database/` klasörü ve gerçek toplantı kayıtları Git'e eklenmez.
+
+> Bu bölüm, mevcut `LocalSpeak_DB.drawio` ERD'si ve geliştirme sırasında paylaşılan controller/model sözleşmeleri temel alınarak yazılmıştır. Güncel repo migration'ları ve ORM modelleri bağımsız olarak incelenmediği için kesin nullability, CHECK/UNIQUE kısıtları, default değerler ve index'ler için `backend/src/models/` ile `backend/migrations/` kaynak alınmalıdır. Yukarıdaki salt okunur şema sorgusu gerçek kurulumla karşılaştırmak içindir.
+
+
 ## Geliştirme ortamını kurma (Windows)
 
 ### 1. Gereksinimler
@@ -143,24 +385,121 @@ TRANSFORMERS_OFFLINE=1
 
 Compose beklenen yapı: `backend` servisi, `./backend:/app`, `./data:/data`, host portu `127.0.0.1:8000:8000`. Farklılık varsa checkout'taki config ve Compose dosyasını esas al. `.env` Git'e gönderilmez.
 
-### 4. Ollama ve Qwen modelini hazırla
+### 4. Ollama kurulumu ve Qwen3 8B modelini hazırlama
 
-Ollama Windows'ta çalışmalı. Yerel kullanım için `OLLAMA_NO_CLOUD=1` ayarını Ollama sürecine uygula (Windows uygulaması zaten açıksa tamamen kapatıp tekrar başlat). PowerShell'den manuel çalıştırma örneği:
+Meetlate, çeviri için `qwen3:8b` modelini kullanır. Model Docker içerisinde değil, Windows üzerinde çalışan Ollama aracılığıyla çalıştırılır. Backend, Ollama'nın yerel HTTP API'sine bağlanır. API anahtarı, ücretli abonelik veya bulut modeli gerekmez.
+
+#### 4.1. Ollama'yı Windows'a kur
+
+1. [Ollama Windows indirme sayfasına](https://ollama.com/download/windows) git.
+2. `OllamaSetup.exe` dosyasını indir ve çalıştır.
+3. Kurulum tamamlandığında Ollama'yı aç. Normal kurulumda Ollama arka planda çalışır.
+4. Yeni bir PowerShell terminali açarak kurulumu doğrula:
 
 ```powershell
+ollama --version
+```
+
+Komut bulunamazsa terminali kapatıp yeniden aç. Gerekirse Ollama kurulumunu ve PATH ayarını kontrol et.
+
+#### 4.2. Bulut özelliklerini kapat ve yerel sunucuyu başlat
+
+Windows görev çubuğunun bildirim alanındaki Ollama simgesinden uygulamayı **Quit** ile tamamen kapat. Ardından PowerShell'de:
+
+```powershell
+[Environment]::SetEnvironmentVariable("OLLAMA_NO_CLOUD", "1", "User")
 $env:OLLAMA_NO_CLOUD = "1"
 ollama serve
 ```
 
-Bu terminal açık kalsın. Ollama zaten çalışıyorsa ikinci `serve` açma; ayarını doğrula. Ayrı terminalde:
+İlk komut ayarı kullanıcı hesabında kalıcı hale getirir; ikinci komut mevcut terminal için de uygular. `ollama serve` çalışırken bu terminal açık kalmalıdır. Alternatif olarak ayarı kaydettikten sonra Ollama'yı Başlat menüsünden yeniden açabilirsin; bu durumda ayrıca `ollama serve` çalıştırma.
+
+Ollama zaten çalışıyorsa ikinci bir sunucu başlatmak port çakışmasına neden olabilir. Tek bir Ollama sunucusu yeterlidir. Yerel API adresi `http://127.0.0.1:11434` olacaktır.
+
+#### 4.3. Qwen3 8B modelini indir
+
+Ayrı bir PowerShell terminalinde:
 
 ```powershell
 ollama pull qwen3:8b
 ollama list
-Invoke-RestMethod http://localhost:11434/api/tags
 ```
 
-Model indirme kurulum aşamasında internet gerektirir. Normal inference yerelde yapılır. Ollama'yı ağda herkese açma; container erişimini aşağıdaki backend testleriyle doğrula.
+Model yaklaşık **5,2 GB** indirme gerektirir. Ollama kurulumu ve diğer modeller için de ek disk alanı gerekir. İndirme için internet bağlantısı gereklidir; model hazır olduktan sonra çeviri yerelde gerçekleşir.
+
+`ollama list` çıktısında `qwen3:8b` görünmelidir. Modeli farklı bir adla indirme; Meetlate'in mevcut varsayılan model adı `qwen3:8b` olarak ayarlanmıştır. Ollama model dosyalarını kendisi yönetir; bunları Git'e veya `data/weights` klasörüne kopyalamak gerekmez.
+
+#### 4.4. Modeli ve çeviriyi bağımsız test et
+
+```powershell
+ollama run qwen3:8b
+```
+
+Açılan sohbet ekranına örneğin şu isteği yaz:
+
+```text
+Translate into English. Return only the translation: Bugün toplantımıza başlıyoruz.
+```
+
+Modelin İngilizce yanıt üretmesi gerekir. Sohbetten çıkmak için `/bye` yaz. Bu test yalnızca Ollama'yı doğrular; Meetlate backend'inin çalıştığını henüz göstermez.
+
+Model çalışırken ayrı terminalde GPU/CPU kullanımına bakabilirsin:
+
+```powershell
+ollama ps
+```
+
+GPU kullanımı donanım ve kullanılabilir bellek miktarına bağlıdır; GPU zorunlu değildir, ancak CPU'da çeviri daha yavaş olabilir.
+
+#### 4.5. Ollama API'sini test et
+
+```powershell
+Invoke-RestMethod http://127.0.0.1:11434/api/tags
+
+$body = @{
+    model = "qwen3:8b"
+    messages = @(
+        @{
+            role = "user"
+            content = "Translate into English. Return only the translation: Merhaba, bugün nasilsiniz?"
+        }
+    )
+    stream = $false
+    think = $false
+} | ConvertTo-Json -Depth 5
+
+$response = Invoke-RestMethod -Method POST `
+    -Uri "http://127.0.0.1:11434/api/chat" `
+    -ContentType "application/json" `
+    -Body $body
+
+$response.message.content
+```
+
+Beklenen örnek: `Hello, how are you today?` (ifade birebir aynı olmak zorunda değildir). `think=false`, mevcut hızlı çeviri yaklaşımına uygun olarak düşünme çıktısını kapatır.
+
+#### 4.6. Docker backend ile bağlantı
+
+Repo kökündeki `.env` dosyasında şu değerler bulunmalıdır:
+
+```dotenv
+OLLAMA_BASE_URL=http://host.docker.internal:11434
+OLLAMA_TIMEOUT=120
+```
+
+Docker içerisindeki `localhost` container'ın kendisini gösterdiği için Windows'ta çalışan Ollama'ya erişmek üzere `host.docker.internal` kullanılır. Tarayıcı eklentisi Ollama'ya doğrudan bağlanmaz; FastAPI backend'i kullanır.
+
+6. adımdaki backend kurulumu tamamlandıktan sonra container'ın Ollama'ya ulaşabildiğini doğrula:
+
+```powershell
+docker compose exec backend python -c "import urllib.request; print(urllib.request.urlopen('http://host.docker.internal:11434/api/tags', timeout=10).read().decode())"
+```
+
+Çıktıda `qwen3:8b` görünmelidir. Bağlantı başarısızsa Ollama'nın çalıştığını, Docker Desktop ağını ve `.env` değerini kontrol et. Docker erişimi için bind adresini değiştirmek gerekirse yalnızca gerekli erişime izin veren yapılandırmayı kullan; Ollama'nın kimlik doğrulamasız API'sini yerel ağa veya internete açık bırakma ve güvenlik duvarını kapatma.
+
+Backend başladığında model preloading otomatik yapılır. `/api/models/status` çıktısında `ready` durumuna ve `llm_model=qwen3:8b` yapılandırmasına ulaşılması beklenir.
+
+Resmî kaynaklar: [Windows kurulumu](https://docs.ollama.com/windows), [Qwen3 8B](https://ollama.com/library/qwen3:8b), [yerel çalışma ve yapılandırma](https://docs.ollama.com/faq), [Chat API](https://docs.ollama.com/api/chat).
 
 ### 5. Whisper ve Piper ağırlıklarını indir
 
