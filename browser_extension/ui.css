@@ -3,7 +3,7 @@ body { margin: 0; }
 
 .popup {
   display: grid;
-  width: min(328px, 100vw);
+  width: 328px;
   gap: 16px;
   padding: 20px;
   background: radial-gradient(ellipse at top left, #1c3230, transparent 72%), var(--ml-bg);

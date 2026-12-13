@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Meetlate",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "Google Meet için yerel, giden canlı ses çevirisi.",
   "minimum_chrome_version": "116",
   "action": { "default_popup": "popup.html" },
