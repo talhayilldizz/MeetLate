@@ -1,0 +1,31 @@
+#meetlate-wav-panel {
+  position: fixed;
+  z-index: 2147483647;
+  top: 16px;
+  right: 16px;
+  box-sizing: border-box;
+  width: min(320px, calc(100vw - 32px));
+  padding: 16px;
+  border: 1px solid #a4b5b0;
+  border-radius: 12px;
+  background: #f2fbf8;
+  color: #152d28;
+  font: 14px/1.4 system-ui, sans-serif;
+  box-shadow: 0 6px 22px #0004;
+}
+
+#meetlate-wav-panel h2 { margin: 0 0 12px; font-size: 17px; }
+#meetlate-wav-panel p { margin: 12px 0 0; }
+#meetlate-wav-panel input { width: 100%; }
+#meetlate-wav-panel button {
+  display: block;
+  margin-top: 8px;
+  padding: 6px 10px;
+  border: 1px solid #667c76;
+  border-radius: 6px;
+  background: #fff;
+  color: #152d28;
+  font: inherit;
+  cursor: pointer;
+}
+#meetlate-wav-panel button:disabled { opacity: .5; cursor: default; }

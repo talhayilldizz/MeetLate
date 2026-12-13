@@ -1,0 +1,22 @@
+{
+  "manifest_version": 3,
+  "name": "Meetlate WAV PoC",
+  "version": "0.1.0",
+  "description": "Google Meet için kullanıcı tarafından başlatılan WebRTC ses denemesi.",
+  "minimum_chrome_version": "111",
+  "action": { "default_popup": "popup.html" },
+  "content_scripts": [
+    {
+      "matches": ["https://meet.google.com/*"],
+      "js": ["wav-route.js", "meet-hook.js"],
+      "run_at": "document_start",
+      "world": "MAIN"
+    },
+    {
+      "matches": ["https://meet.google.com/*"],
+      "js": ["meet-panel.js"],
+      "css": ["meet-panel.css"],
+      "run_at": "document_start"
+    }
+  ]
+}

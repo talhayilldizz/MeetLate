@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="tr">
+<meta charset="utf-8">
+<title>Meetlate WebRTC demosu</title>
+<link rel="stylesheet" href="ui.css">
+<main>
+  <h1>Yerel WebRTC demosu</h1>
+  <p>İki yerel WebRTC ucu arasında kısa bir ses oynat. WAV seçmezsen örnek ton kullanılır.</p>
+  <label for="file">WAV dosyası (isteğe bağlı)</label>
+  <input id="file" type="file" accept=".wav,audio/wav">
+  <p>
+    <button id="play" type="button">Demoyu başlat</button>
+    <button id="stop" type="button" disabled>Sesi kes</button>
+  </p>
+  <p id="status" role="status">Hazır.</p>
+  <audio id="receiver" aria-label="WebRTC alıcısı" autoplay controls></audio>
+</main>
+<script src="wav-route.js"></script>
+<script src="loopback.js"></script>
+</html>

@@ -1,0 +1,11 @@
+:root { color-scheme: light; font: 15px/1.5 system-ui, sans-serif; color: #152d28; background: #f2fbf8; }
+body { margin: 0; }
+main { width: min(480px, calc(100% - 48px)); margin: 48px auto; }
+main.popup { width: 260px; margin: 16px; }
+h1 { font-size: 1.45rem; margin: 0 0 12px; }
+button, input { font: inherit; }
+button { border: 1px solid #667c76; border-radius: 6px; background: white; color: inherit; padding: 5px 10px; cursor: pointer; }
+button:disabled { opacity: .5; cursor: default; }
+a { color: #07594e; }
+.popup a { display: block; margin-top: 12px; }
+audio { display: block; margin-top: 16px; max-width: 100%; }
