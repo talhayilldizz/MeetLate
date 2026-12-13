@@ -26,6 +26,34 @@
     return button;
   }
 
+  function makeIncomingDiagnostics() {
+    const root = element("details", "ml-incoming-diagnostics");
+    const output = element("pre", "", "Ölçüm için gelen çeviriyi başlat.");
+    root.append(element("summary", "", "Gelen ses tanılaması"), output);
+
+    function level(value) {
+      return value === null ? "−∞ dBFS" : `${value.toFixed(1)} dBFS`;
+    }
+
+    function sample(run, final = false) {
+      const measured = run.meter.takeWindow();
+      if (!final || measured.windowFrames || !run.level) run.level = measured;
+      const { windowFrames, rms, peak, maxPeak } = run.level;
+      output.textContent = [
+        `Uzak iz (etkin / toplam) · ${run.audibleTracks} / ${run.totalTracks}`,
+        `PCM (son ölçüm / toplam) · ${windowFrames} / ${run.meter.frames}`,
+        `WebSocket’e verilen kare · ${run.meter.sent}`,
+        `Son PCM RMS / tepe · ${windowFrames ? `${level(rms)} / ${level(peak)}` : "Kare yok"}`,
+        `Oturum tepe seviyesi · ${run.meter.frames ? level(maxPeak) : "Kare yok"}`,
+        `Algılanan konuşma · ${run.speechStarts}`,
+        `Backend’in son olayı · ${run.backendEvent}`,
+        `Alınan / oynatılan WAV · ${run.receivedWav} / ${run.playedWav}`,
+      ].join("\n");
+    }
+
+    return { root, sample };
+  }
+
   function send(direction, type, fields = {}, transfer = []) {
     const channel = direction === "incoming" ? "meetlate:incoming-command" : "meetlate:command";
     window.postMessage({ channel, type, ...fields }, location.origin, transfer);
@@ -39,7 +67,7 @@
     const incoming = direction === "incoming";
     const label = incoming ? "Gelen" : "Giden";
     const defaults = {
-      idle: incoming ? "Çevrilen uzak sesi kendi kulaklığında duy." : "Mikrofonunu çevirip toplantıya gönder.",
+      idle: incoming ? "Karşı tarafın çevirisini bu bilgisayarda duy." : "Mikrofonunu çevirip toplantıya gönder.",
       starting: "Yerel backend’e bağlanılıyor…",
       live: incoming ? "Gelen çeviri kulaklığa gönderilecek." : "Çeviri açık. Bir cümle söyle ve kısa bir ara ver.",
       silent: "Giden ses kapalı. İstersen toplantı mikrofonuna dönebilirsin.",
@@ -64,6 +92,8 @@
     dropped.setAttribute("role", "status");
     dropped.hidden = true;
     root.append(header, status, buttons, dropped);
+    const diagnostics = incoming ? makeIncomingDiagnostics() : null;
+    if (diagnostics) root.append(diagnostics.root);
 
     let run;
     let state = "connecting";
@@ -95,6 +125,10 @@
       if (run !== current) return;
       run = undefined;
       clearTimeout(current.timeout);
+      if (diagnostics) {
+        clearInterval(current.meterTimer);
+        diagnostics.sample(current, true);
+      }
       current.port?.disconnect();
       if (message) notice = message;
       onClose();
@@ -117,6 +151,15 @@
       current.port = chrome.runtime.connect({ name: `meetlate:${direction}` });
       current.port.onMessage.addListener((message) => {
         if (run !== current) return;
+        if (diagnostics) {
+          if (message.type === "ack") current.meter.sent++;
+          if (message.type === "wav") current.receivedWav++;
+          if (message.type === "speech_start") current.speechStarts++;
+          if (["ready", "speech_start", "speech_end", "speech_discarded", "translation_completed",
+            "translation_failed", "queue_full", "wav"].includes(message.type)) {
+            current.backendEvent = message.type === "ready" ? "stream_ready" : message.type;
+          }
+        }
         if (message.type === "halt" || message.type === "ended") {
           if (!current.halted) {
             current.remoteStop = true;
@@ -173,6 +216,17 @@
       if (!event.isTrusted || run || state !== "idle") return;
       const current = { id: crypto.randomUUID(), ...getOptions(), dropped: 0 };
       run = current;
+      if (diagnostics) {
+        current.meter = new globalThis.MeetlatePcmMeter();
+        current.totalTracks = 0;
+        current.audibleTracks = 0;
+        current.backendEvent = "Bekleniyor";
+        current.speechStarts = 0;
+        current.receivedWav = 0;
+        current.playedWav = 0;
+        diagnostics.sample(current);
+        current.meterTimer = setInterval(() => diagnostics.sample(current), 1000);
+      }
       notice = "";
       dropped.hidden = true;
       current.timeout = setTimeout(() => {
@@ -200,6 +254,12 @@
         return;
       }
       if (data?.channel !== mediaChannel || !run || data.runId !== run.id) return;
+      if (diagnostics && data.type === "track_stats" && Number.isInteger(data.total) &&
+          Number.isInteger(data.audible) && data.audible >= 0 && data.audible <= data.total &&
+          data.total <= 1024) {
+        run.totalTracks = data.total;
+        run.audibleTracks = data.audible;
+      }
       if (data.type === "ended") {
         run.halted = true;
         clearTimeout(run.timeout);
@@ -211,9 +271,13 @@
       if (data.type === "prepared" && !run.port) openBackend(run);
       if (!run.ready || state !== "live") return;
       if (data.type === "pcm" && data.frame instanceof ArrayBuffer && data.frame.byteLength === frameBytes) {
+        if (diagnostics) run.meter.add(data.frame);
         run.port.postMessage({ type: "pcm", audio: encode(data.frame) });
       }
-      if (data.type === "played") run.port.postMessage({ type: "played" });
+      if (data.type === "played") {
+        if (diagnostics) run.playedWav++;
+        run.port.postMessage({ type: "played" });
+      }
     });
     window.addEventListener("pagehide", () => { if (run) close(run); });
     send(direction, "status");

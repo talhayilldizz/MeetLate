@@ -35,6 +35,17 @@ Invoke-RestMethod http://127.0.0.1:8000/api/models/status
 
 Panel **uzak WebRTC ses izi bulunamadı** derse karşı tarafın aynı görüşmede bağlı olup olmadığını kontrol et. İngilizce sesi duyduğun hâlde panel bu mesajı veriyorsa tarayıcı sürümünü ve mesajı kaydet. Bu adım, Meet'in alıcı izlerini bu yöntemle bulmanın mümkün olup olmadığını gösterir.
 
+### Gelen ses duyuluyor, Türkçe çeviri duyulmuyor
+
+Türkçe çeviriyi duyması gereken kişinin bilgisayarında **Türkçe → İngilizce** dil ayarıyla **Gelen çeviriyi başlat**'a bas. İngilizce konuşan kişi birkaç saniye konuşurken **Gelen ses tanılaması** bölümünü aç. Bu bölüm AudioWorklet'ten alınan kareleri, WebSocket'e verilen kareleri ve PCM seviyesini gösterir. Ham ses dosyası veya konuşma içeriği kaydetmez. Döküm istenmiyorsa konuşma dökümü seçeneğini kapalı bırak.
+
+- **PCM toplamı artmıyorsa** AudioWorklet çıkışı panelde görünmüyordur. Uzak iz sayısına ve paneldeki bağlantı mesajına bak.
+- **PCM toplamı artıyor ve konuşma boyunca oturum tepe seviyesi `−∞ dBFS` ya da tabana yakın kalıyorsa** karelerde konuşmaya karşılık gelen bir sinyal görünmüyordur. Etkin ve toplam iz sayılarını da paylaş.
+- **Son ölçümde PCM seviyesi var ve WebSocket sayacı artıyorsa** **Algılanan konuşma** ile **Backend’in son olayı** satırlarına bak. Böylece backend'in konuşmayı algılayıp algılamadığı ayrılır.
+- **WAV alınıyor ama oynatılan sayaç artmıyorsa** WAV çözme veya yerel oynatma mesajını kontrol et. Oynatılan sayaç artıyorsa varsayılan ses çıkışının kulaklık olduğunu doğrula.
+
+Son ölçüm yaklaşık bir saniyeyi, oturum tepesi başlatıldığından beri en yüksek örneği gösterir. WebSocket sayısı eklentinin bağlantıya teslim ettiği karelerdir. Backend'in işlemesini konuşma ve WAV sayaçlarından takip et.
+
 Sağ üstteki okla paneli küçültebilirsin. Küçük panelde etkin yönler görünür. **Durdur** düğmesi açık akışları kapatır.
 
 Konuşma dökümü varsayılan olarak kapalıdır. Katılımcıları bilgilendirdikten sonra, çeviriyi başlatmadan önce **Konuşma dökümünü yerel olarak kaydet** seçeneğini işaretleyebilirsin. Bu seçim orijinal ve çevrilmiş metni yerel veritabanına kaydeder. Çeviri durduğunda seçim sıfırlanır. Eklenti açtığı oturumlarda rapor üretimini kapalı tutar.

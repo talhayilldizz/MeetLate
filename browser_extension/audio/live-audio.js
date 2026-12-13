@@ -46,7 +46,9 @@
         node.connect(this.mix);
         this.inputs.set(track, node);
       }
-      this.mix.gain.value = 1 / Math.max(1, this.inputs.size);
+      // Meet can negotiate muted receiver tracks before they carry any audio.
+      const audible = tracks.filter((track) => track.enabled && !track.muted).length;
+      this.mix.gain.value = 1 / Math.max(1, audible);
     }
 
     start() {

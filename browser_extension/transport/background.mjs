@@ -91,6 +91,9 @@ function relayBackend(run, data) {
       case "queue_full":
         if (run.phase === "ready") send(run, { type: event.type });
         break;
+      case "translation_completed":
+        if (run.phase === "ready" && run.direction === "incoming") send(run, { type: event.type });
+        break;
       case "wav":
         if (run.phase !== "ready") break;
         if (run.pendingWav >= 3) {

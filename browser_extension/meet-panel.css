@@ -165,3 +165,24 @@
   color: var(--ml-warning);
   font-size: 12px;
 }
+
+#meetlate-controls .ml-incoming-diagnostics {
+  margin-top: 12px;
+  color: var(--ml-muted);
+  font-size: 12px;
+}
+
+#meetlate-controls .ml-incoming-diagnostics summary {
+  cursor: pointer;
+  font-weight: 650;
+}
+
+#meetlate-controls .ml-incoming-diagnostics pre {
+  margin: 8px 0 0;
+  padding: 9px;
+  border: 1px solid var(--ml-border);
+  border-radius: 8px;
+  white-space: pre-wrap;
+  font: inherit;
+  user-select: text;
+}

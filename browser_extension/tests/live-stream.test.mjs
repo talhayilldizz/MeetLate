@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import "../audio/pcm.js";
+import "../audio/pcm-meter.js";
 import { StreamProtocol } from "../transport/stream-protocol.mjs";
 
 const { decode, encode } = globalThis.MeetlateAudioPayload;
@@ -95,4 +96,27 @@ test("incoming validates its own direction and rejects outgoing WAV metadata", (
   assert.throws(() => protocol.read(JSON.stringify(translated)), /eşleşmiyor/);
   protocol.read(JSON.stringify({ ...translated, direction: "incoming" }));
   assert.deepEqual(protocol.read(wav), { type: "wav", buffer: wav });
+});
+test("incoming diagnostics distinguish absent frames, silence and signed PCM signal", () => {
+  const meter = new globalThis.MeetlatePcmMeter();
+  assert.deepEqual(meter.takeWindow(), { windowFrames: 0, rms: null, peak: null, maxPeak: null });
+
+  const silence = new ArrayBuffer(1024);
+  meter.add(silence);
+  assert.deepEqual(meter.takeWindow(), { windowFrames: 1, rms: null, peak: null, maxPeak: null });
+
+  const samples = new DataView(new ArrayBuffer(1024));
+  for (let index = 0; index < 512; index++) {
+    samples.setInt16(index * 2, index % 2 ? 16384 : -16384, true);
+  }
+  meter.add(samples.buffer);
+  meter.add(silence);
+  const level = meter.takeWindow();
+  assert.equal(meter.frames, 3);
+  assert.equal(level.windowFrames, 2);
+  assert.ok(Math.abs(level.peak - -6.0206) < 0.001);
+  assert.ok(Math.abs(level.rms - -9.0309) < 0.001);
+  assert.equal(meter.takeWindow().maxPeak, level.peak);
+  meter.add(new ArrayBuffer(2));
+  assert.equal(meter.frames, 3);
 });

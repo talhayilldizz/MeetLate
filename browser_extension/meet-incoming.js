@@ -19,6 +19,17 @@
       frame ? [frame] : []);
   }
 
+  function updateTrackStats(run, tracks) {
+    const total = tracks.length;
+    const audible = tracks.filter((track) => track.enabled && !track.muted).length;
+    if (run.totalTracks === total && run.audibleTracks === audible) return;
+    run.totalTracks = total;
+    run.audibleTracks = audible;
+    window.postMessage({
+      channel: "meetlate:incoming-media", runId: run.id, type: "track_stats", total, audible,
+    }, location.origin);
+  }
+
   function stop(run, message) {
     if (active !== run) return;
     active = undefined;
@@ -56,6 +67,7 @@
     for (let attempt = 0; active === run && attempt < 50; attempt++) {
       if (location.pathname !== run.path) throw new Error("Meet sekmesindeki toplantı değişti.");
       const tracks = findTracks();
+      updateTrackStats(run, tracks);
       if (tracks.length > maxTracks) throw new Error("Meet çok sayıda gelen ses izi açtı.");
       if (tracks.length) return tracks;
       await new Promise((resolve) => setTimeout(resolve, 100));
@@ -69,6 +81,7 @@
     if (!run.prepared || state !== "starting") return;
     try {
       const tracks = findTracks();
+      updateTrackStats(run, tracks);
       if (location.pathname !== run.path || !tracks.length || tracks.length > maxTracks) {
         stop(run, "Meet’in gelen ses izi değişti. Uzak ses bağlanınca tekrar başlat.");
         return;
@@ -85,6 +98,7 @@
             return;
           }
           const tracks = findTracks();
+          updateTrackStats(run, tracks);
           if (tracks.length > maxTracks) {
             stop(run, "Meet çok sayıda gelen ses izi açtı.");
             return;
