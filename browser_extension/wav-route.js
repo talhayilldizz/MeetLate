@@ -1,4 +1,4 @@
-/* Shared by the Meet page and the standalone loopback. */
+/* WAV input for the standalone WebRTC demo. */
 (() => {
   const maxBytes = 2 * 1024 * 1024;
 

@@ -646,7 +646,7 @@ Swagger ve güncel router/schema kodu kesin API kaynağıdır.
 ## Ekip ve geliştirme akışı
 
 - Talha: mevcut AI backend, Windows Audio Bridge ve ana entegrasyon koordinasyonu.
-- Furkan: `browser_extension/` altında sürücüsüz web toplantısı ses entegrasyonu; ilk PoC, iki yönlü WebSocket istemcisi ve uyumluluk testleri. [WAV prototipinin kurulumu ve test adımları](browser_extension/README.md).
+- Furkan: `browser_extension/` altında sürücüsüz web toplantısı ses entegrasyonu. [Google Meet canlı giden çevirisinin kurulumu ve test adımları](browser_extension/README.md).
 
 ```powershell
 git switch -c feat/browser-extension
