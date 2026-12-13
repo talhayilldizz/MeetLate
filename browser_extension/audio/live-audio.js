@@ -4,6 +4,7 @@
       this.context = new AudioContext();
       if (output === "local") {
         this.destination = this.context.destination;
+        this.inputSamples = new Float32Array(256);
       } else {
         this.destination = this.context.createMediaStreamDestination();
         this.destination.channelCount = 1;
@@ -34,21 +35,38 @@
     }
 
     setInputTracks(tracks) {
-      for (const [track, node] of this.inputs) {
+      for (const [track, input] of this.inputs) {
         if (!tracks.includes(track)) {
-          node.disconnect();
+          input.source.disconnect();
+          input.analyser?.disconnect();
           this.inputs.delete(track);
         }
       }
       for (const track of tracks) {
         if (this.inputs.has(track)) continue;
-        const node = this.context.createMediaStreamSource(new MediaStream([track]));
-        node.connect(this.mix);
-        this.inputs.set(track, node);
+        const source = this.context.createMediaStreamSource(new MediaStream([track]));
+        const analyser = this.inputSamples ? this.context.createAnalyser() : null;
+        if (analyser) {
+          analyser.fftSize = this.inputSamples.length;
+          source.connect(analyser);
+          analyser.connect(this.mix);
+        } else {
+          source.connect(this.mix);
+        }
+        this.inputs.set(track, { source, analyser });
       }
       // Meet can negotiate muted receiver tracks before they carry any audio.
       const audible = tracks.filter((track) => track.enabled && !track.muted).length;
       this.mix.gain.value = 1 / Math.max(1, audible);
+    }
+
+    inputPeak(track) {
+      const analyser = this.inputs.get(track)?.analyser;
+      if (!analyser) return 0;
+      analyser.getFloatTimeDomainData(this.inputSamples);
+      let peak = 0;
+      for (const sample of this.inputSamples) peak = Math.max(peak, Math.abs(sample));
+      return peak;
     }
 
     start() {
@@ -110,7 +128,10 @@
         this.capture.port.close();
         this.capture.disconnect();
       }
-      for (const node of this.inputs.values()) node.disconnect();
+      for (const { source, analyser } of this.inputs.values()) {
+        source.disconnect();
+        analyser?.disconnect();
+      }
       this.inputs.clear();
       this.mix?.disconnect();
       void this.context.close().catch(() => {});

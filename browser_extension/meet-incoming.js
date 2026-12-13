@@ -1,6 +1,7 @@
 (() => {
   const LiveAudio = globalThis.MeetlateLiveAudio;
-  const findTracks = globalThis.MeetlateRemoteAudioTracks;
+  const findReceivers = globalThis.MeetlateRemoteAudioReceivers;
+  const RemoteInputs = globalThis.MeetlateRemoteInputs;
   const maxTracks = 12;
   const room = /^\/[a-z]{3}-[a-z]{4}-[a-z]{3}\/?$/;
   let workletUrl;
@@ -34,7 +35,9 @@
     if (active !== run) return;
     active = undefined;
     clearInterval(run.monitor);
+    clearInterval(run.statsTimer);
     clearTimeout(run.deadline);
+    run.inputs.close();
     run.route?.close();
     send(run, "ended");
     report("idle", message);
@@ -42,7 +45,7 @@
 
   async function prepare(id) {
     if (active || !room.test(location.pathname) || !navigator.userActivation.isActive) return;
-    const run = { id, path: location.pathname };
+    const run = { id, path: location.pathname, inputs: new RemoteInputs() };
     active = run;
     try {
       if (!workletUrl) throw new Error("Eklenti ses modülü yüklenemedi. Meet sekmesini yenile.");
@@ -66,7 +69,7 @@
   async function waitForTracks(run) {
     for (let attempt = 0; active === run && attempt < 50; attempt++) {
       if (location.pathname !== run.path) throw new Error("Meet sekmesindeki toplantı değişti.");
-      const tracks = findTracks();
+      const tracks = findReceivers().map((receiver) => receiver.track);
       updateTrackStats(run, tracks);
       if (tracks.length > maxTracks) throw new Error("Meet çok sayıda gelen ses izi açtı.");
       if (tracks.length) return tracks;
@@ -80,16 +83,18 @@
   function start(run) {
     if (!run.prepared || state !== "starting") return;
     try {
-      const tracks = findTracks();
+      const receivers = findReceivers();
+      const tracks = receivers.map((receiver) => receiver.track);
       updateTrackStats(run, tracks);
       if (location.pathname !== run.path || !tracks.length || tracks.length > maxTracks) {
         stop(run, "Meet’in gelen ses izi değişti. Uzak ses bağlanınca tekrar başlat.");
         return;
       }
-      run.route.setInputTracks(tracks);
+      run.inputs.update(receivers, run.route);
       run.route.start();
       clearTimeout(run.deadline);
       report("live", "Gelen çeviri kulaklığa gönderilecek.");
+      run.statsTimer = setInterval(() => { void publishInputDetails(run); }, 1000);
       let lastTrack = performance.now();
       run.monitor = setInterval(() => {
         try {
@@ -97,7 +102,8 @@
             stop(run, "Meet veya yerel ses bağlantısı değişti.");
             return;
           }
-          const tracks = findTracks();
+          const receivers = findReceivers();
+          const tracks = receivers.map((receiver) => receiver.track);
           updateTrackStats(run, tracks);
           if (tracks.length > maxTracks) {
             stop(run, "Meet çok sayıda gelen ses izi açtı.");
@@ -108,13 +114,26 @@
             stop(run, "Meet’te uzak WebRTC ses bağlantısı kesildi. Görüşmeye katılıp tekrar başlat.");
             return;
           }
-          run.route.setInputTracks(tracks);
+          run.inputs.update(receivers, run.route);
         } catch {
           stop(run, "Meet’in gelen ses izi bağlanamadı.");
         }
       }, 250);
     } catch {
       stop(run, "Gelen çeviri ses bağlantısı başlatılamadı.");
+    }
+  }
+
+  async function publishInputDetails(run) {
+    if (run.readingInputs) return;
+    run.readingInputs = true;
+    try {
+      const inputs = await run.inputs.snapshot();
+      if (active === run) window.postMessage({
+        channel: "meetlate:incoming-media", runId: run.id, type: "input_stats", inputs,
+      }, location.origin);
+    } finally {
+      run.readingInputs = false;
     }
   }
 

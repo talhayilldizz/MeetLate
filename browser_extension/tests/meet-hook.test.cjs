@@ -76,7 +76,7 @@ function fixture() {
   }
   return {
     ...connect(), connect, Track, navigator, location,
-    remoteAudioTracks: context.MeetlateRemoteAudioTracks,
+    remoteAudioTracks: () => context.MeetlateRemoteAudioReceivers().map(({ track }) => track),
     status: () => messages.at(-1)?.status,
     async command(type, source = window, origin = location.origin) {
       dispatch(type, source, origin);

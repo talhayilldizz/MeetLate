@@ -35,6 +35,24 @@
       return value === null ? "−∞ dBFS" : `${value.toFixed(1)} dBFS`;
     }
 
+    function inputLevel(amplitude) {
+      if (amplitude === null) return "ölçüm yok";
+      return level(amplitude > 0 ? 20 * Math.log10(amplitude) : null);
+    }
+
+    function inputLines(inputs) {
+      if (!inputs.length) return ["İz başına ölçüm bekleniyor."];
+      const matched = inputs.filter((input) => input.matched).length;
+      const players = { none: "yok", blocked: "engellendi", pending: "açılıyor", playing: "açık" };
+      return [
+        `Meet oynatıcısıyla eşleşen iz · ${matched} / ${inputs.length}`,
+        ...inputs.flatMap((input, index) => [
+          `İz ${index + 1} · ${input.matched ? "Meet oynatıcısıyla eşleşti" : `Yardımcı sessiz oynatıcı ${players[input.player]}`}`,
+          `RTP paket ${input.packets ?? "—"} · RTP seviyesi ${inputLevel(input.rtpPeak)} · Web Audio girişi ${inputLevel(input.sourcePeak)}`,
+        ]),
+      ];
+    }
+
     function sample(run, final = false) {
       const measured = run.meter.takeWindow();
       if (!final || measured.windowFrames || !run.level) run.level = measured;
@@ -48,10 +66,21 @@
         `Algılanan konuşma · ${run.speechStarts}`,
         `Backend’in son olayı · ${run.backendEvent}`,
         `Alınan / oynatılan WAV · ${run.receivedWav} / ${run.playedWav}`,
+        "",
+        ...inputLines(run.inputStats),
       ].join("\n");
     }
 
     return { root, sample };
+  }
+
+  function validInputStats(inputs) {
+    const amplitude = (value) => Number.isFinite(value) && value >= 0 && value <= 1;
+    return Array.isArray(inputs) && inputs.length <= 12 && inputs.every((input) => (
+      typeof input?.matched === "boolean" && ["none", "blocked", "pending", "playing"].includes(input.player) &&
+      (input.packets === null || (Number.isSafeInteger(input.packets) && input.packets >= 0)) &&
+      (input.rtpPeak === null || amplitude(input.rtpPeak)) && amplitude(input.sourcePeak)
+    ));
   }
 
   function send(direction, type, fields = {}, transfer = []) {
@@ -220,6 +249,7 @@
         current.meter = new globalThis.MeetlatePcmMeter();
         current.totalTracks = 0;
         current.audibleTracks = 0;
+        current.inputStats = [];
         current.backendEvent = "Bekleniyor";
         current.speechStarts = 0;
         current.receivedWav = 0;
@@ -259,6 +289,9 @@
           data.total <= 1024) {
         run.totalTracks = data.total;
         run.audibleTracks = data.audible;
+      }
+      if (diagnostics && data.type === "input_stats" && validInputStats(data.inputs)) {
+        run.inputStats = data.inputs;
       }
       if (data.type === "ended") {
         run.halted = true;

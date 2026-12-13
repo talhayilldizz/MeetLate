@@ -46,6 +46,10 @@ Türkçe çeviriyi duyması gereken kişinin bilgisayarında **Türkçe → İng
 
 Son ölçüm yaklaşık bir saniyeyi, oturum tepesi başlatıldığından beri en yüksek örneği gösterir. WebSocket sayısı eklentinin bağlantıya teslim ettiği karelerdir. Backend'in işlemesini konuşma ve WAV sayaçlarından takip et.
 
+Sürüm **0.3.2** iz başına **Meet oynatıcısı eşleşmesi**, **RTP paket/seviye** ve **Web Audio girişi** bilgisi gösterir. Eşleşme, oynayan ve sesi açık bir sayfa öğesinin aynı WebRTC izini kullandığı anlamına gelir. Meet sesi başka bir şekilde oynatıyorsa eşleşme görünmeyebilir. RTP paket sayısı artarken Web Audio girişi ve PCM sıfırsa sinyalin tarayıcıdaki ses hattına ulaşmadığı görülür. RTP seviye alanı bazı oynatma biçimlerinde sıfır gösterebilir. PCM ile Web Audio girişini birlikte değerlendir.
+
+Chromium, bir uzak izde Web Audio'ya sıfır örnek verebiliyor. Eşleşen oynatıcı ve okunabilir ses yoksa eklenti kısa bir beklemeden sonra aynı iz için sessiz bir yardımcı oynatıcı açar. Eşleşme oluştuğunda veya gelen çeviri durduğunda yardımcı oynatıcı kapanır. [Chromium hata kaydı](https://issues.chromium.org/issues/40094084)
+
 Sağ üstteki okla paneli küçültebilirsin. Küçük panelde etkin yönler görünür. **Durdur** düğmesi açık akışları kapatır.
 
 Konuşma dökümü varsayılan olarak kapalıdır. Katılımcıları bilgilendirdikten sonra, çeviriyi başlatmadan önce **Konuşma dökümünü yerel olarak kaydet** seçeneğini işaretleyebilirsin. Bu seçim orijinal ve çevrilmiş metni yerel veritabanına kaydeder. Çeviri durduğunda seçim sıfırlanır. Eklenti açtığı oturumlarda rapor üretimini kapalı tutar.
@@ -61,9 +65,10 @@ Worker, backend'in JSON ve WAV mesajlarını sırayla doğrular. Çeviri parçal
 ## Doğrulama
 
 ```powershell
-node --test browser_extension/tests/meet-hook.test.cjs browser_extension/tests/live-stream.test.mjs browser_extension/tests/background.test.mjs
+node --test browser_extension/tests/meet-hook.test.cjs browser_extension/tests/live-stream.test.mjs browser_extension/tests/background.test.mjs browser_extension/tests/remote-inputs.test.cjs
 ```
 
 - İki katılımcı önceki WAV prototipini gerçek Google Meet'te doğruladı.
 - Edge 159.0.4402.55 üzerinde yüklü eklentiyle, sahte mikrofon ve yerel test backend'i kullanılarak PCM gönderimi, WAV alımı ve WebRTC oynatma sınandı. Giden seste test WAV'ının frekansı ölçüldü. Durdurma, mute, mikrofona dönüş ve bağlantı hatasında sesi kesme kontrolleri geçti.
 - Kullanıcı gerçek Meet görüşmesinde canlı giden çevirinin çalıştığını bildirdi. Gelen akış Edge 159.0.4402.55 üzerinde iki yerel WebRTC ucu ve test backend'iyle sınandı. Farklı test frekanslarıyla yerel oynatma, döngü oluşmaması ve gelen hattı durdururken giden hattın akmaya devam etmesi doğrulandı. İzinli iki katılımcıyla gerçek Meet gelen ses testi sonraki adım.
+- Gerçek Meet testinde 0.3.1, 278 PCM karesi gönderdi ve oturum tepesi sıfır kaldı. Edge 159.0.4402.55 ile yerel WebRTC testinde oynatıcı olmadan aynı belirti tekrarlandı. 0.3.2'de yardımcı oynatıcıyla ses PCM'e ulaştı. Ayrı testte görünür oynatıcıyla aynı iz eşleştirildi. 0.3.2'nin gerçek Meet doğrulaması bekleniyor.

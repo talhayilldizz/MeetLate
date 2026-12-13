@@ -20,8 +20,8 @@
     },
   });
 
-  globalThis.MeetlateRemoteAudioTracks = () => {
-    const tracks = new Set();
+  globalThis.MeetlateRemoteAudioReceivers = () => {
+    const receivers = new Map();
     for (const peer of peers) {
       if (peer.connectionState === "closed") peers.delete(peer);
       if (peer.connectionState !== "connected") continue;
@@ -29,11 +29,11 @@
         const track = receiver?.track;
         if ((currentDirection === "sendrecv" || currentDirection === "recvonly") &&
             track?.kind === "audio" && track.readyState === "live") {
-          tracks.add(track);
+          receivers.set(track, receiver);
         }
       }
     }
-    return [...tracks];
+    return [...receivers.values()];
   };
 
   function report(next, detail = "") {
