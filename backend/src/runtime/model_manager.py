@@ -37,16 +37,16 @@ class ModelManager:
         target_language: str
     ) -> bool:
 
-        configuration = {
-            "stt_model": stt_model,
-            "llm_model": llm_model,
-            "source_language": source_language,
-            "target_language": target_language
-        }
-
+        configuration = self._configuration
+        # Preloading warms both languages and both translation directions.
         return (
             self._status == ModelStatus.READY
-            and self._configuration == configuration
+            and configuration is not None
+            and configuration["stt_model"] == stt_model
+            and configuration["llm_model"] == llm_model
+            and {
+                configuration["source_language"], configuration["target_language"]
+            } == {source_language, target_language}
         )
 
     async def prepare(
@@ -67,8 +67,10 @@ class ModelManager:
 
         async with self._lock:
 
-            if not force and self.is_ready_for(
-                **configuration
+            if (
+                not force
+                and self._status == ModelStatus.READY
+                and self._configuration == configuration
             ):
 
                 return {

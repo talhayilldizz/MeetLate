@@ -11,7 +11,7 @@ Meetlate, Google Meet görüşmesinde mikrofonunu karşı tarafın diline, sekme
 ## İki katılımcıyla canlı test
 
 1. Katılımcıları bilgilendir. Windows'ta kullanacağın hoparlörü veya kulaklığı varsayılan ses çıkışı olarak seç. Meet'e mikrofon açıkken katıl.
-2. **Benim dilim → karşı tarafın dili** alanında backend'de hazır olan yönü seç. Örneğin **Türkçe → İngilizce**. Konuşma dökümü kaydını istiyorsan kutuyu işaretle. **Çeviriyi başlat** düğmesine bas.
+2. **Benim dilim → karşı tarafın dili** alanında **Türkçe → İngilizce** veya **İngilizce → Türkçe** seç. Backend iki dil hazır olduğu sürece her iki oturum yönünü de kabul eder. Konuşma dökümü kaydını istiyorsan kutuyu işaretle. **Çeviriyi başlat** düğmesine bas.
 3. **İki yönlü çeviri açık** yazısını bekle. Türkçe konuş ve kısa bir ara ver. Karşı katılımcı İngilizce çeviriyi duymalı. Ardından o İngilizce konuşsun. Sen Türkçe çeviriyi duymalısın. İki yönde de çeviri açıkken orijinal konuşmanın duyulmadığını doğrula.
 4. **Çeviriyi durdur** ile iki hattı kapat. Meet'in orijinal sesi geri gelir. Fiziksel mikrofonu geri bağlamak için aynı düğmede beliren **Toplantı mikrofonuna dön** seçeneğini kullan.
 5. Testi hem hoparlörle hem kulaklıkla tekrarla. Çeviri durduğunda veya sekme kapandığında ses yakalama sona ermeli. Çevrilmiş ses yeni bir çeviri olarak tekrar duyulmamalı.

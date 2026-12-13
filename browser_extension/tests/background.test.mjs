@@ -214,4 +214,16 @@ test("honors transcript preferences and only stops owned sessions", async () => 
   await tick();
   assert.equal(failed.messages.at(-1).type, "ended");
   assert.match(failed.messages.at(-1).message, /sekmesinin sesi açılamadı/);
+
+  const reversed = connect({ source: "en" });
+  await tick();
+  const reversedRequest = requests.filter(({ url }) => url.endsWith("/sessions/start")).at(-1);
+  assert.deepEqual(JSON.parse(reversedRequest.body), {
+    title: "Meetlate – Google Meet", source_language: "en", target_language: "tr",
+    save_transcript: 0, generate_report: 0,
+  });
+  assert.equal(socket.url, "ws://127.0.0.1:8000/api/streaming/22/outgoing");
+  reversed.onMessage.emit({ type: "stop" });
+  await tick();
+  assert.equal(reversed.messages.at(-1).type, "ended");
 });

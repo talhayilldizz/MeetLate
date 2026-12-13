@@ -173,12 +173,9 @@ async function openSession(meeting) {
   const target = source === "tr" ? "en" : "tr";
   const health = await request("/api/models/status");
   if (!health.ok) throw new Error("Yerel model durumu okunamadı.");
-  const { status, configuration } = await health.json();
+  const { status } = await health.json();
   if ([...meeting.runs.values()].every((run) => run.phase === "closed")) return;
   if (status !== "ready") throw new Error("Yerel modeller hazır değil. Backend durumunu kontrol et.");
-  if (configuration?.source_language !== source || configuration.target_language !== target) {
-    throw new Error("Seçili dil yönü yerel backend’de hazır değil. Backend ayarındaki dil yönünü seç.");
-  }
   const response = await request("/api/sessions/start", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
