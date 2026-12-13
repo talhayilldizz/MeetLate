@@ -1,10 +1,24 @@
 {
   "manifest_version": 3,
   "name": "Meetlate",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "description": "Google Meet için yerel, giden canlı ses çevirisi.",
   "minimum_chrome_version": "116",
-  "action": { "default_popup": "popup.html" },
+  "icons": {
+    "16": "icons/meetlate-16.png",
+    "32": "icons/meetlate-32.png",
+    "48": "icons/meetlate-48.png",
+    "128": "icons/meetlate-128.png"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Meetlate",
+    "default_icon": {
+      "16": "icons/meetlate-16.png",
+      "24": "icons/meetlate-24.png",
+      "32": "icons/meetlate-32.png"
+    }
+  },
   "background": { "service_worker": "transport/background.mjs", "type": "module" },
   "host_permissions": ["http://127.0.0.1/*"],
   "content_security_policy": {

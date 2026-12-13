@@ -8,6 +8,8 @@ Meetlate, Google Meet'te konuştuğun dili yerel backend'de çevirir ve karşı 
 2. Edge'de `edge://extensions`, Chrome'da `chrome://extensions` sayfasını aç. **Geliştirici modu** ile bu `browser_extension` klasörünü **Paketlenmemiş öğe yükle** seçeneğinden yükle. Önceki sürüm kuruluysa eklentinin **Yenile** düğmesini kullan.
 3. Eklenti yüklenmeden veya güncellenmeden önce açık olan Meet sekmesini bir kez yenile. Sonraki durdurma, cihaz değişimi ve tekrar başlatma işlemleri aynı sekmede yapılabilir.
 
+Açık renkli eski paneli görüyorsan eklenti kartında güncel sürümün göründüğünü kontrol et. Eklenti bir ZIP arşivinden çıkarılmış eski bir klasöre bağlıysa güncel bu `browser_extension` klasörünü yükle ve eski kopyayı devre dışı bırak. Ardından Meet sekmesini yenileyip yeşil Meetlate simgesinden paneli aç.
+
 Repo kökünden model durumunu kontrol et:
 
 ```powershell
