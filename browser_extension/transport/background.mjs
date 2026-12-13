@@ -124,7 +124,7 @@ function openSocket(run) {
   run.deadline = setTimeout(() => finish(run, "Yerel ses bağlantısı zaman aşımına uğradı."), 7000);
 }
 
-async function start(run, source) {
+async function start(run, source, saveTranscript) {
   const target = source === "tr" ? "en" : "tr";
   try {
     const health = await request("/api/models/status");
@@ -142,7 +142,7 @@ async function start(run, source) {
         title: "Meetlate – Google Meet",
         source_language: source,
         target_language: target,
-        save_transcript: 0,
+        save_transcript: saveTranscript,
         generate_report: 0,
       }),
     });
@@ -152,7 +152,7 @@ async function start(run, source) {
       const active = current.ok ? await current.json() : null;
       if (!Number.isSafeInteger(active?.id) || active.id < 1 || active.status !== "active" ||
           active.source_language !== source || active.target_language !== target ||
-          active.save_transcript !== 0) {
+          active.save_transcript !== saveTranscript) {
         throw new Error("Yerel backend’de başka bir oturum açık. Dil ve kayıt ayarlarını kontrol et.");
       }
       run.sessionId = active.id;
@@ -161,6 +161,9 @@ async function start(run, source) {
       if (!Number.isSafeInteger(session.id) || session.id < 1) throw new Error("Yerel oturum kimliği geçersiz.");
       run.sessionId = session.id;
       run.ownsSession = true;
+      if (session.save_transcript !== saveTranscript) {
+        throw new Error("Yerel oturumun kayıt ayarı seçiminle uyuşmuyor.");
+      }
     } else if (response.status === 503) {
       throw new Error("Yerel modeller seçilen dil yönü için hazır değil.");
     } else {
@@ -215,7 +218,7 @@ chrome.runtime.onConnect.addListener((port) => {
       }
       run = { port, connected: true, starting: true, phase: "starting", pendingWav: 0 };
       activeRun = run;
-      void start(run, message.source);
+      void start(run, message.source, message.saveTranscript === true ? 1 : 0);
     }
     if (!run || run.phase === "closed") return;
     if (message?.type === "pcm") acceptFrame(run, message.audio);

@@ -124,6 +124,19 @@
 }
 
 #meetlate-controls select:disabled { opacity: .7; }
+
+#meetlate-controls > .ml-transcript-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 12px 0 0;
+}
+
+#meetlate-controls .ml-transcript-option input {
+  margin: 0;
+  accent-color: var(--ml-accent);
+}
+
 #meetlate-controls .ml-panel-actions { display: grid; margin-top: 12px; }
 
 #meetlate-controls .ml-panel-warning {

@@ -7,26 +7,24 @@ function createEvent() {
   return { addListener(callback) { listener = callback; }, emit(value) { listener?.(value); } };
 }
 
-test("drains an owned stream and leaves a borrowed session open if PCM overflows", async () => {
+test("honors transcript preferences and only stops owned sessions", async () => {
   const onConnect = createEvent();
   const requests = [];
   let conflict = false;
+  let activeSaveTranscript = 0;
   let socket;
   globalThis.chrome = { runtime: { id: "test", onConnect } };
   globalThis.fetch = async (url, options) => {
-    requests.push({ url, method: options.method });
+    requests.push({ url, method: options.method, body: options.body });
     if (url.endsWith("/models/status")) {
       return Response.json({ status: "ready", configuration: { source_language: "tr", target_language: "en" } });
     }
     if (url.endsWith("/sessions/start")) {
-      assert.deepEqual(JSON.parse(options.body), {
-        title: "Meetlate – Google Meet", source_language: "tr", target_language: "en",
-        save_transcript: 0, generate_report: 0,
-      });
-      return Response.json({ id: 22 }, { status: conflict ? 409 : 201 });
+      const { save_transcript } = JSON.parse(options.body);
+      return Response.json({ id: 22, save_transcript }, { status: conflict ? 409 : 201 });
     }
     if (url.endsWith("/sessions/active")) {
-      return Response.json({ id: 27, status: "active", source_language: "tr", target_language: "en", save_transcript: 0 });
+      return Response.json({ id: 27, status: "active", source_language: "tr", target_language: "en", save_transcript: activeSaveTranscript });
     }
     return Response.json({ status: "completed" });
   };
@@ -47,7 +45,7 @@ test("drains an owned stream and leaves a borrowed session open if PCM overflows
   await import("../transport/background.mjs");
   const { encode } = globalThis.MeetlateAudioPayload;
 
-  function connect() {
+  function connect(preferences = {}) {
     const port = {
       name: "meetlate:outgoing",
       sender: { id: "test", frameId: 0, tab: { id: 2 }, url: "https://meet.google.com/abc-defg-hij" },
@@ -57,7 +55,7 @@ test("drains an owned stream and leaves a borrowed session open if PCM overflows
       postMessage(message) { this.messages.push(message); },
     };
     onConnect.emit(port);
-    port.onMessage.emit({ type: "start", source: "tr" });
+    port.onMessage.emit({ type: "start", source: "tr", ...preferences });
     return port;
   }
   function ready(id) {
@@ -72,6 +70,10 @@ test("drains an owned stream and leaves a borrowed session open if PCM overflows
 
   const owned = connect();
   await tick();
+  assert.deepEqual(JSON.parse(requests.find(({ url }) => url.endsWith("/sessions/start")).body), {
+    title: "Meetlate – Google Meet", source_language: "tr", target_language: "en",
+    save_transcript: 0, generate_report: 0,
+  });
   assert.equal(socket.url, "ws://127.0.0.1:8000/api/streaming/22/outgoing");
   frame(owned);
   assert.deepEqual(socket.sent, []);
@@ -98,4 +100,32 @@ test("drains an owned stream and leaves a borrowed session open if PCM overflows
   assert.equal(socket.readyState, 3);
   assert.match(borrowed.messages.at(-1).message, /kuyruğu doldu/);
   assert.ok(!requests.some(({ url }) => url.endsWith("/sessions/27/stop")));
+
+  const previousSocket = socket;
+  const mismatched = connect({ saveTranscript: true });
+  await tick();
+  assert.equal(socket, previousSocket);
+  assert.equal(mismatched.messages.at(-1).type, "ended");
+  assert.match(mismatched.messages.at(-1).message, /kayıt ayarlarını kontrol et/);
+
+  activeSaveTranscript = 1;
+  const recordingBorrowed = connect({ saveTranscript: true });
+  await tick();
+  assert.notEqual(socket, previousSocket);
+  assert.equal(socket.url, "ws://127.0.0.1:8000/api/streaming/27/outgoing");
+  recordingBorrowed.onMessage.emit({ type: "stop" });
+  assert.ok(!requests.some(({ url }) => url.endsWith("/sessions/27/stop")));
+
+  conflict = false;
+  const recordingOwned = connect({ saveTranscript: true });
+  await tick();
+  const lastStart = requests.filter(({ url }) => url.endsWith("/sessions/start")).at(-1);
+  assert.deepEqual(JSON.parse(lastStart.body), {
+    title: "Meetlate – Google Meet", source_language: "tr", target_language: "en",
+    save_transcript: 1, generate_report: 0,
+  });
+  assert.equal(socket.url, "ws://127.0.0.1:8000/api/streaming/22/outgoing");
+  recordingOwned.onMessage.emit({ type: "stop" });
+  await tick();
+  assert.equal(recordingOwned.messages.at(-1).type, "ended");
 });

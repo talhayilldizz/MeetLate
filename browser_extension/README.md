@@ -28,7 +28,9 @@ Invoke-RestMethod http://127.0.0.1:8000/api/models/status
 
 Sağ üstteki okla paneli küçültebilirsin. Küçük panelde çeviri durumu ve dil yönü görünür. Çeviri çalışıyorsa **Durdur** düğmesi de kullanılabilir.
 
-Eklenti açtığı oturumlarda konuşma dökümü ve rapor kaydını kapalı tutar. Backend aynı dil yönünde ve kayıt kapalı bir aktif oturum bildirirse eklenti buna giden ses istemcisi olarak bağlanabilir. Durdurma, eklentinin açtığı yerel oturumu kapatır. Haricen açılan bir oturumda yalnızca eklentinin WebSocket akışı durur.
+Konuşma dökümü varsayılan olarak kapalıdır. Katılımcıları bilgilendirdikten sonra, çeviriyi başlatmadan önce **Konuşma dökümünü yerel olarak kaydet** seçeneğini işaretleyebilirsin. Bu seçim orijinal ve çevrilmiş metni yerel veritabanına kaydeder. Çeviri durduğunda seçim sıfırlanır. Eklenti açtığı oturumlarda rapor üretimini kapalı tutar.
+
+Eklenti, dil yönü ve kayıt tercihi eşleşen bir aktif oturuma bağlanabilir. Durdurma, eklentinin açtığı yerel oturumu kapatır. Haricen açılan bir oturumda yalnızca eklentinin WebSocket akışı durur.
 
 ## Ses ve bağlantı
 

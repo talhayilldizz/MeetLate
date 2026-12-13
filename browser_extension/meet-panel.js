@@ -93,6 +93,11 @@
       option.textContent = name;
       languages.append(option);
     }
+    const transcriptOption = document.createElement("label");
+    transcriptOption.className = "ml-transcript-option";
+    const transcriptCheckbox = document.createElement("input");
+    transcriptCheckbox.type = "checkbox";
+    transcriptOption.append(transcriptCheckbox, "Konuşma dökümünü yerel olarak kaydet");
     const start = makeButton("Çeviriyi başlat", "primary");
     const stop = makeButton("Çeviriyi durdur", "stop");
     const restore = makeButton("Toplantı mikrofonuna dön");
@@ -103,7 +108,7 @@
     dropped.className = "ml-panel-warning";
     dropped.setAttribute("role", "status");
     dropped.hidden = true;
-    controls.append(status, label, languages, actions, dropped);
+    controls.append(status, label, languages, transcriptOption, actions, dropped);
     panel.append(header, summary, controls);
     document.body.append(panel);
 
@@ -112,6 +117,7 @@
     let detail = "Toplantı ses bağlantısı aranıyor…";
     let notice = "";
     let expanded = true;
+    let saveTranscript = false;
 
     function render() {
       const focused = document.activeElement;
@@ -138,6 +144,8 @@
       else badge.setAttribute("role", "status");
 
       languages.disabled = Boolean(run) || state !== "idle";
+      transcriptCheckbox.checked = saveTranscript;
+      transcriptCheckbox.disabled = languages.disabled;
       start.hidden = active || restoring;
       start.disabled = languages.disabled;
       stop.hidden = !active;
@@ -157,6 +165,13 @@
     expandPanel = () => { expanded = true; render(); };
     toggle.addEventListener("click", () => { expanded = !expanded; render(); });
     languages.addEventListener("change", render);
+    transcriptCheckbox.addEventListener("click", (event) => {
+      if (!event.isTrusted) {
+        event.preventDefault();
+        return;
+      }
+      saveTranscript = transcriptCheckbox.checked;
+    });
     panel.addEventListener("keydown", (event) => {
       event.stopPropagation();
       if (event.key === "Escape" && expanded) {
@@ -169,6 +184,7 @@
     function close(current, message) {
       if (run !== current) return;
       run = undefined;
+      saveTranscript = false;
       clearTimeout(current.timeout);
       current.port?.disconnect();
       if (message) notice = message;
@@ -236,12 +252,12 @@
         stopLocal(current);
         close(current, "Yerel ses bağlantısı kapandı. Tekrar bağlanmak için çeviriyi başlat.");
       });
-      current.port.postMessage({ type: "start", source: current.source });
+      current.port.postMessage({ type: "start", source: current.source, saveTranscript: current.saveTranscript });
     }
 
     start.addEventListener("click", (event) => {
       if (!event.isTrusted || run || state !== "idle") return;
-      const current = { id: crypto.randomUUID(), source: languages.value, dropped: 0 };
+      const current = { id: crypto.randomUUID(), source: languages.value, saveTranscript, dropped: 0 };
       run = current;
       notice = "";
       dropped.hidden = true;
