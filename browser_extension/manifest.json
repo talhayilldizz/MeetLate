@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Meetlate",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Google Meet için yerel, giden canlı ses çevirisi.",
   "minimum_chrome_version": "116",
   "action": { "default_popup": "popup.html" },
@@ -26,7 +26,7 @@
     {
       "matches": ["https://meet.google.com/*"],
       "js": ["transport/audio-payload.js", "meet-panel.js"],
-      "css": ["meet-panel.css"],
+      "css": ["theme.css", "meet-panel.css"],
       "run_at": "document_start"
     }
   ]

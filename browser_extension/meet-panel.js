@@ -7,7 +7,16 @@
     silent: "Giden ses kapalı. İstersen toplantı mikrofonuna dönebilirsin.",
     restoring: "Toplantı mikrofonuna dönülüyor…",
   };
+  const statusLabels = {
+    connecting: "Panel bağlanıyor",
+    idle: "Hazır",
+    starting: "Bağlanıyor",
+    live: "Çeviri açık",
+    silent: "Giden ses kapalı",
+    restoring: "Mikrofona dönülüyor",
+  };
   let panel;
+  let expandPanel;
 
   function send(type, fields = {}, transfer = []) {
     window.postMessage({ channel: "meetlate:command", type, ...fields }, location.origin, transfer);
@@ -15,27 +24,66 @@
 
   send("configure", { url: chrome.runtime.getURL("audio/pcm-worklet.js") });
 
-  function makeButton(label) {
+  function makeButton(label, variant = "") {
     const button = document.createElement("button");
     button.type = "button";
     button.textContent = label;
+    button.className = variant ? `ml-button ml-button--${variant}` : "ml-button";
     return button;
   }
 
   function openPanel() {
     if (panel) {
       if (!panel.isConnected) document.body.append(panel);
+      expandPanel();
       panel.focus();
       return;
     }
     panel = document.createElement("section");
     panel.id = "meetlate-live-panel";
+    panel.className = "meetlate-shell";
     panel.tabIndex = -1;
     panel.setAttribute("aria-label", "Meetlate canlı çeviri");
+
+    const header = document.createElement("header");
+    header.className = "ml-panel-header";
+    const brand = document.createElement("div");
+    brand.className = "ml-heading";
+    const mark = document.createElement("span");
+    mark.className = "ml-mark";
+    mark.setAttribute("aria-hidden", "true");
+    const titles = document.createElement("div");
     const heading = document.createElement("h2");
-    heading.textContent = "Meetlate canlı çeviri";
+    heading.className = "ml-title";
+    heading.textContent = "Meetlate";
+    const subtitle = document.createElement("p");
+    subtitle.className = "ml-subtitle";
+    subtitle.textContent = "Giden ses çevirisi";
+    titles.append(heading, subtitle);
+    brand.append(mark, titles);
+    const toggle = makeButton("");
+    toggle.classList.add("ml-panel-toggle");
+    toggle.setAttribute("aria-controls", "meetlate-controls");
+    header.append(brand, toggle);
+
+    const summary = document.createElement("div");
+    summary.className = "ml-panel-summary";
+    const badge = document.createElement("span");
+    badge.className = "ml-state";
+    const direction = document.createElement("span");
+    direction.className = "ml-compact-direction";
+    const quickStop = makeButton("Durdur", "stop");
+    quickStop.classList.add("ml-quick-stop");
+    quickStop.setAttribute("aria-label", "Çeviriyi durdur");
+    summary.append(badge, direction, quickStop);
+
+    const controls = document.createElement("div");
+    controls.id = "meetlate-controls";
+    const status = document.createElement("p");
+    status.className = "ml-panel-status";
+    status.setAttribute("role", "status");
     const label = document.createElement("label");
-    label.textContent = "Dil yönü";
+    label.textContent = "Çeviri yönü";
     label.htmlFor = "meetlate-language";
     const languages = document.createElement("select");
     languages.id = label.htmlFor;
@@ -45,29 +93,78 @@
       option.textContent = name;
       languages.append(option);
     }
-    const start = makeButton("Çeviriyi başlat");
-    const stop = makeButton("Çeviriyi durdur");
+    const start = makeButton("Çeviriyi başlat", "primary");
+    const stop = makeButton("Çeviriyi durdur", "stop");
     const restore = makeButton("Toplantı mikrofonuna dön");
-    const status = document.createElement("p");
-    status.setAttribute("role", "status");
+    const actions = document.createElement("div");
+    actions.className = "ml-panel-actions";
+    actions.append(start, stop, restore);
     const dropped = document.createElement("p");
+    dropped.className = "ml-panel-warning";
+    dropped.setAttribute("role", "status");
     dropped.hidden = true;
-    panel.append(heading, label, languages, start, stop, restore, status, dropped);
+    controls.append(status, label, languages, actions, dropped);
+    panel.append(header, summary, controls);
     document.body.append(panel);
 
     let run;
     let state = "connecting";
     let detail = "Toplantı ses bağlantısı aranıyor…";
     let notice = "";
+    let expanded = true;
 
     function render() {
+      const focused = document.activeElement;
       status.textContent = notice || detail || states[state] ||
         "Panel bağlantısı kurulamadı. Bu sekme eklentiden önce açıldıysa bir kez yenile.";
-      start.disabled = Boolean(run) || state !== "idle";
-      languages.disabled = start.disabled;
-      stop.disabled = !run || run.halted;
-      restore.disabled = state !== "silent";
+      const stopping = Boolean(run?.halted);
+      const restoring = state === "silent" || state === "restoring";
+      const active = Boolean(run) && !restoring;
+      const visibleState = stopping && !restoring ? "stopping" : active && state === "idle" ? "starting" : state;
+
+      badge.textContent = visibleState === "stopping" ? "Kapanıyor" : statusLabels[visibleState];
+      badge.dataset.state = visibleState;
+      if (notice && state === "idle" && !run) {
+        badge.dataset.state = "attention";
+        badge.textContent = "Kontrol gerekli";
+      }
+      direction.hidden = expanded;
+      direction.textContent = languages.value === "tr" ? "TR → EN" : "EN → TR";
+      direction.setAttribute("aria-label", languages.selectedOptions[0].textContent);
+      controls.hidden = !expanded;
+      toggle.setAttribute("aria-expanded", String(expanded));
+      toggle.setAttribute("aria-label", expanded ? "Meetlate panelini küçült" : "Meetlate panelini genişlet");
+      if (expanded) badge.removeAttribute("role");
+      else badge.setAttribute("role", "status");
+
+      languages.disabled = Boolean(run) || state !== "idle";
+      start.hidden = active || restoring;
+      start.disabled = languages.disabled;
+      stop.hidden = !active;
+      stop.disabled = stopping;
+      stop.textContent = stopping ? "Çeviri duruyor…" : "Çeviriyi durdur";
+      quickStop.hidden = expanded || !active || stopping;
+      restore.hidden = !restoring;
+      restore.disabled = state === "restoring";
+      restore.textContent = restore.disabled ? "Mikrofona dönülüyor…" : "Toplantı mikrofonuna dön";
+
+      if (panel.contains(focused) && focused.closest("[hidden]")) {
+        const next = expanded && [start, stop, restore].find((button) => !button.hidden && !button.disabled);
+        (next || toggle).focus();
+      }
     }
+
+    expandPanel = () => { expanded = true; render(); };
+    toggle.addEventListener("click", () => { expanded = !expanded; render(); });
+    languages.addEventListener("change", render);
+    panel.addEventListener("keydown", (event) => {
+      event.stopPropagation();
+      if (event.key === "Escape" && expanded) {
+        expanded = false;
+        render();
+        toggle.focus();
+      }
+    });
 
     function close(current, message) {
       if (run !== current) return;
@@ -155,11 +252,13 @@
       render();
       send("prepare", { runId: current.id });
     });
-    stop.addEventListener("click", (event) => {
+    function stopTranslation(event) {
       if (!event.isTrusted || !run || run.halted) return;
       run.drain = true;
       stopLocal(run);
-    });
+    }
+    stop.addEventListener("click", stopTranslation);
+    quickStop.addEventListener("click", stopTranslation);
     restore.addEventListener("click", (event) => {
       if (!event.isTrusted) return;
       notice = "";

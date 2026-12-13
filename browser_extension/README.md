@@ -18,11 +18,13 @@ Invoke-RestMethod http://127.0.0.1:8000/api/models/status
 
 ## İki katılımcıyla canlı test
 
-1. Katılımcılara çeviriden bahset ve test görüşmesine mikrofon açıkken katıl. Meetlate simgesinden **Meet canlı çevirisini aç** düğmesine bas.
+1. Katılımcılara çeviriden bahset ve test görüşmesine mikrofon açıkken katıl. Meetlate simgesinden **Meet panelini aç** düğmesine bas.
 2. Dil yönünü seç ve **Çeviriyi başlat** düğmesine bas. Panelin çevirinin açık olduğunu bildirmesini bekle. Bağlantı hazırlanırken Meet mikrofonu normal çalışır.
 3. Bir cümle söyle ve kısa bir ara ver. Örneğin Türkçe → İngilizce yönünde “Merhaba, bugün toplantımıza başlıyoruz.” de. Karşı katılımcı, sesli İngilizce çeviriyi duyduğunu ve orijinal cümleyi duymadığını doğrulasın.
 4. **Çeviriyi durdur** düğmesine basınca giden ses kesilir. Fiziksel mikrofonu yeniden kullanmak için **Toplantı mikrofonuna dön** düğmesine bas. Meet'te mikrofon kapalıysa bu durum korunur.
 5. Ayrı bir turda çeviri sırasında Meet'te mikrofonu kapat, cihaz değiştir veya görüşmeye yeniden katıl. Çeviri kesildiğinde panelden **Toplantı mikrofonuna dön** ve aynı sekmede çeviriyi tekrar başlat.
+
+Sağ üstteki okla paneli küçültebilirsin. Küçük panelde çeviri durumu ve dil yönü görünür. Çeviri çalışıyorsa **Durdur** düğmesi de kullanılabilir.
 
 Eklenti açtığı oturumlarda konuşma dökümü ve rapor kaydını kapalı tutar. Backend aynı dil yönünde ve kayıt kapalı bir aktif oturum bildirirse eklenti buna giden ses istemcisi olarak bağlanabilir. Durdurma, eklentinin açtığı yerel oturumu kapatır. Haricen açılan bir oturumda yalnızca eklentinin WebSocket akışı durur.
 
@@ -40,4 +42,4 @@ node --test browser_extension/tests/meet-hook.test.cjs browser_extension/tests/l
 
 - İki katılımcı önceki WAV prototipini gerçek Google Meet'te doğruladı.
 - Edge 159.0.4402.55 üzerinde yüklü eklentiyle, sahte mikrofon ve yerel test backend'i kullanılarak PCM gönderimi, WAV alımı ve WebRTC oynatma sınandı. Giden seste test WAV'ının frekansı ölçüldü. Durdurma, mute, mikrofona dönüş ve bağlantı hatasında sesi kesme kontrolleri geçti.
-- Gerçek Meetlate modelleriyle iki katılımcılı canlı test henüz yapılmadı. Eklenti simgesindeki **Yerel WebRTC demosu** bağımsız WAV testi olarak kullanılabilir.
+- Kullanıcı gerçek Meet görüşmesinde canlı giden çevirinin çalıştığını bildirdi. Eklenti simgesindeki **Yerel ses demosu** bağımsız WAV testi olarak kullanılabilir.

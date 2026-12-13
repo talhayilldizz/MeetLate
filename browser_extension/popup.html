@@ -1,13 +1,23 @@
 <!doctype html>
 <html lang="tr">
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Meetlate</title>
+<link rel="stylesheet" href="theme.css">
 <link rel="stylesheet" href="ui.css">
-<main class="popup">
-  <h1>Meetlate</h1>
-  <button id="meet" type="button">Meet canlı çevirisini aç</button>
-  <a href="loopback.html" target="_blank" rel="noopener">Yerel WebRTC demosu</a>
+<main class="popup meetlate-shell">
+  <header class="ml-heading">
+    <span class="ml-mark" aria-hidden="true"></span>
+    <div>
+      <h1 class="ml-title">Meetlate</h1>
+      <p class="ml-subtitle">Google Meet için yerel ses çevirisi</p>
+    </div>
+  </header>
+  <button id="meet" class="ml-button ml-button--primary" type="button">Meet panelini aç</button>
   <p id="status" role="status"></p>
+  <a class="ml-demo-link" href="loopback.html" target="_blank" rel="noopener">
+    Yerel ses demosu <span aria-hidden="true">↗</span>
+  </a>
 </main>
 <script src="popup.js"></script>
 </html>

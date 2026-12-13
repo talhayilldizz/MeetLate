@@ -1,0 +1,95 @@
+.meetlate-shell {
+  --ml-bg: #0c1717;
+  --ml-surface: #142323;
+  --ml-hover: #1c3030;
+  --ml-border: #2d4644;
+  --ml-text: #eef7f4;
+  --ml-muted: #a8c0bb;
+  --ml-accent: #8ee8c1;
+  --ml-ink: #0d2920;
+  --ml-warning: #ffdb9d;
+  --ml-danger: #ffd1cf;
+  color-scheme: dark;
+  color: var(--ml-text);
+  font: 14px/1.45 "Segoe UI", system-ui, sans-serif;
+}
+
+.meetlate-shell, .meetlate-shell * { box-sizing: border-box; }
+.meetlate-shell [hidden] { display: none !important; }
+
+.meetlate-shell .ml-heading {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 11px;
+}
+
+.meetlate-shell .ml-mark {
+  display: grid;
+  width: 36px;
+  height: 36px;
+  flex: none;
+  place-items: center;
+  border: 1px solid #437360;
+  border-radius: 11px;
+  background: linear-gradient(145deg, #285445, #17372f);
+  color: var(--ml-accent);
+}
+
+.meetlate-shell .ml-mark::after {
+  width: 3px;
+  height: 16px;
+  border-radius: 3px;
+  background: currentColor;
+  box-shadow: -5px 3px 0 -0.5px, 5px -3px 0 -0.5px;
+  content: "";
+}
+
+.meetlate-shell .ml-title {
+  margin: 0;
+  color: var(--ml-text);
+  font: 700 18px/1.18 "Segoe UI", system-ui, sans-serif;
+  letter-spacing: -0.025em;
+}
+
+.meetlate-shell .ml-subtitle {
+  margin: 4px 0 0;
+  color: var(--ml-muted);
+  font-size: 12px;
+}
+
+.meetlate-shell .ml-button {
+  display: inline-flex;
+  min-height: 40px;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border: 1px solid var(--ml-border);
+  border-radius: 10px;
+  background: var(--ml-surface);
+  color: var(--ml-text);
+  font: inherit;
+  font-weight: 650;
+  text-align: center;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.meetlate-shell .ml-button:hover:not(:disabled) { background: var(--ml-hover); }
+.meetlate-shell .ml-button:disabled { cursor: default; opacity: .55; }
+
+.meetlate-shell .ml-button--primary {
+  border-color: transparent;
+  background: var(--ml-accent);
+  color: var(--ml-ink);
+}
+
+.meetlate-shell .ml-button--primary:hover:not(:disabled) { background: #b5f6dc; }
+.meetlate-shell .ml-button--stop { border-color: #805451; background: #352827; color: var(--ml-danger); }
+.meetlate-shell .ml-button--stop:hover:not(:disabled) { background: #493332; }
+
+.meetlate-shell :is(button, a, select, input):focus-visible {
+  outline: 2px solid var(--ml-accent);
+  outline-offset: 2px;
+}
