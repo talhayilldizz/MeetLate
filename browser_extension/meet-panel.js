@@ -2,10 +2,9 @@
   const channel = "meetlate:wav-command";
   const states = {
     idle: "Toplantıya mikrofon açıkken katıl ve kısa bir WAV seç.",
-    starting: "Ses kanalı hazırlanıyor…",
+    starting: "Meet mikrofonu aranıyor ve WAV hazırlanıyor…",
     playing: "WAV toplantının ses kanalına gönderiliyor.",
     silent: "Giden ses kapalı.",
-    reload: "Mikrofona dönmek için sayfayı yenile.",
     restoring: "Toplantı mikrofonuna dönülüyor…",
   };
   let panel;
@@ -48,7 +47,8 @@
     let wav;
     let state = "connecting";
     function render(detail) {
-      status.textContent = detail || states[state] || "Sekmeyi yenileyip yeniden dene.";
+      status.textContent = detail || states[state] ||
+        "Panel bağlantısı kurulamadı. Bu sekme eklentiden önce açıldıysa bir kez yenile.";
       file.disabled = state !== "idle";
       play.disabled = state !== "idle" || !wav;
       stop.disabled = state !== "playing" && state !== "starting";

@@ -9,7 +9,7 @@ button.addEventListener("click", async () => {
     if (opened !== true) throw new Error();
     window.close();
   } catch {
-    status.textContent = "Bir Google Meet toplantı sekmesi aç. Eklentiyi yeni yüklediysen sekmeyi yenile.";
+    status.textContent = "Google Meet toplantı sekmesini aç. Sekme eklentiden önce açıldıysa bir kez yenile.";
     button.disabled = false;
   }
 });

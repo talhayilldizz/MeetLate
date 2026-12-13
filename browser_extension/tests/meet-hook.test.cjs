@@ -2,6 +2,7 @@ const assert = require("node:assert/strict");
 const { readFileSync } = require("node:fs");
 const { resolve } = require("node:path");
 const { test } = require("node:test");
+const { setTimeout: delay } = require("node:timers/promises");
 const { runInNewContext } = require("node:vm");
 
 const hook = readFileSync(resolve(__dirname, "../meet-hook.js"), "utf8");
@@ -50,16 +51,19 @@ function fixture() {
   };
   runInNewContext(hook, {
     MeetlateWav: { WavRoute, isWav: () => true }, RTCRtpSender: Sender, window, location, navigator,
-    AbortController, setInterval, clearInterval, setTimeout, clearTimeout,
+    AbortController, DOMException, setInterval, clearInterval, setTimeout, clearTimeout,
   });
 
-  const peer = new window.RTCPeerConnection();
-  const sender = new Sender();
-  const original = new Track("device");
-  sender.track = original;
-  peer.transceivers.push({ sender, currentDirection: "sendrecv" });
+  function connect() {
+    const peer = new window.RTCPeerConnection();
+    const sender = new Sender();
+    const original = new Track("device");
+    sender.track = original;
+    peer.transceivers.push({ sender, currentDirection: "sendrecv" });
+    return { peer, sender, original };
+  }
   return {
-    peer, sender, original, navigator, location,
+    ...connect(), connect, Track, navigator, location,
     status: () => messages.at(-1)?.status,
     async command(type, source = window, origin = location.origin) {
       handlers.get("message")({
@@ -102,18 +106,76 @@ test("mute and connection loss both cut the synthetic track", async () => {
       meet.peer.dispatchEvent(new Event(signal));
     }
     assert.equal(synthetic.readyState, "ended");
-    assert.equal(meet.status(), "reload");
+    assert.equal(meet.status(), "silent");
+    await meet.command("restore");
+    if (signal === "mute") {
+      assert.equal(meet.sender.track, meet.original);
+      assert.equal(meet.original.muted, true);
+    } else {
+      assert.equal(meet.sender.track, synthetic);
+      meet.peer.connectionState = "connected";
+      await meet.command("restore");
+      assert.equal(meet.sender.track, meet.original);
+    }
+    assert.equal(meet.status(), "idle");
   }
 });
 
-test("platform sender changes detach the track instead of restoring a microphone", async () => {
+test("device changes stay silent until the user selects the new microphone", async () => {
   const meet = fixture();
   await meet.command("play");
   const synthetic = meet.sender.track;
-  await meet.sender.replaceTrack(meet.original);
+  const replacement = new meet.Track("different-device");
+  await meet.sender.replaceTrack(replacement);
   assert.equal(synthetic.readyState, "ended");
   assert.equal(meet.sender.track, null);
-  assert.equal(meet.status(), "reload");
+  assert.equal(meet.status(), "silent");
+  await meet.command("restore");
+  assert.equal(meet.sender.track, replacement);
+  await meet.command("play");
+  assert.equal(meet.status(), "playing");
+  assert.notEqual(meet.sender.track, replacement);
+  await meet.command("stop");
+});
+
+test("returning after Meet detaches a muted microphone leaves the sender muted", async () => {
+  const meet = fixture();
+  await meet.command("play");
+  await meet.sender.replaceTrack(null);
+  await meet.command("restore");
+  assert.equal(meet.sender.track, null);
+  assert.equal(meet.status(), "idle");
+  await meet.sender.replaceTrack(meet.original);
+  await meet.command("play");
+  assert.equal(meet.status(), "playing");
+  await meet.command("stop");
+});
+
+test("a new connection after rejoining can be used in the same page", async () => {
+  const meet = fixture();
+  await meet.command("play");
+  const oldTrack = meet.sender.track;
+  meet.peer.connectionState = "closed";
+  meet.peer.dispatchEvent(new Event("connectionstatechange"));
+  const rejoined = meet.connect();
+  await meet.command("restore");
+  assert.equal(meet.sender.track, oldTrack);
+  assert.equal(oldTrack.readyState, "ended");
+  await meet.command("play");
+  assert.equal(meet.status(), "playing");
+  assert.notEqual(rejoined.sender.track, rejoined.original);
+  await meet.command("stop");
+});
+
+test("waits briefly for a negotiating microphone instead of requiring a reload", async () => {
+  const meet = fixture();
+  meet.peer.connectionState = "connecting";
+  await meet.command("play");
+  assert.equal(meet.status(), "starting");
+  meet.peer.connectionState = "connected";
+  await delay(150);
+  assert.equal(meet.status(), "playing");
+  await meet.command("stop");
 });
 
 test("rejects foreign messages, unsupported paths and ambiguous microphone senders", async () => {
