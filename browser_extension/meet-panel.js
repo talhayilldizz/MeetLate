@@ -1,12 +1,5 @@
 (() => {
   const { frameBytes, maxWavBytes, encode, decode, isWav } = globalThis.MeetlateAudioPayload;
-  const states = {
-    idle: "Meet’te mikrofon açıkken çeviriyi başlat.",
-    starting: "Yerel backend’e bağlanılıyor. Başlayana kadar Meet mikrofonu normal çalışır.",
-    live: "Çeviri açık. Bir cümle söyle ve kısa bir ara ver.",
-    silent: "Giden ses kapalı. İstersen toplantı mikrofonuna dönebilirsin.",
-    restoring: "Toplantı mikrofonuna dönülüyor…",
-  };
   const statusLabels = {
     connecting: "Panel bağlanıyor",
     idle: "Hazır",
@@ -14,191 +7,114 @@
     live: "Çeviri açık",
     silent: "Giden ses kapalı",
     restoring: "Mikrofona dönülüyor",
+    stopping: "Kapanıyor",
+    attention: "Kontrol gerekli",
   };
   let panel;
   let expandPanel;
 
-  function send(type, fields = {}, transfer = []) {
-    window.postMessage({ channel: "meetlate:command", type, ...fields }, location.origin, transfer);
+  function element(tag, className, text) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text) node.textContent = text;
+    return node;
   }
 
-  send("configure", { url: chrome.runtime.getURL("audio/pcm-worklet.js") });
-
-  function makeButton(label, variant = "") {
-    const button = document.createElement("button");
+  function makeButton(label, variant) {
+    const button = element("button", variant ? `ml-button ml-button--${variant}` : "ml-button", label);
     button.type = "button";
-    button.textContent = label;
-    button.className = variant ? `ml-button ml-button--${variant}` : "ml-button";
     return button;
   }
 
-  function openPanel() {
-    if (panel) {
-      if (!panel.isConnected) document.body.append(panel);
-      expandPanel();
-      panel.focus();
-      return;
-    }
-    panel = document.createElement("section");
-    panel.id = "meetlate-live-panel";
-    panel.className = "meetlate-shell";
-    panel.tabIndex = -1;
-    panel.setAttribute("aria-label", "Meetlate canlı çeviri");
+  function send(direction, type, fields = {}, transfer = []) {
+    const channel = direction === "incoming" ? "meetlate:incoming-command" : "meetlate:command";
+    window.postMessage({ channel, type, ...fields }, location.origin, transfer);
+  }
 
-    const header = document.createElement("header");
-    header.className = "ml-panel-header";
-    const brand = document.createElement("div");
-    brand.className = "ml-heading";
-    const mark = document.createElement("span");
-    mark.className = "ml-mark";
-    mark.setAttribute("aria-hidden", "true");
-    const titles = document.createElement("div");
-    const heading = document.createElement("h2");
-    heading.className = "ml-title";
-    heading.textContent = "Meetlate";
-    const subtitle = document.createElement("p");
-    subtitle.className = "ml-subtitle";
-    subtitle.textContent = "Giden ses çevirisi";
-    titles.append(heading, subtitle);
-    brand.append(mark, titles);
-    const toggle = makeButton("");
-    toggle.classList.add("ml-panel-toggle");
-    toggle.setAttribute("aria-controls", "meetlate-controls");
-    header.append(brand, toggle);
+  for (const direction of ["outgoing", "incoming"]) {
+    send(direction, "configure", { url: chrome.runtime.getURL("audio/pcm-worklet.js") });
+  }
 
-    const summary = document.createElement("div");
-    summary.className = "ml-panel-summary";
-    const badge = document.createElement("span");
-    badge.className = "ml-state";
-    const direction = document.createElement("span");
-    direction.className = "ml-compact-direction";
-    const quickStop = makeButton("Durdur", "stop");
-    quickStop.classList.add("ml-quick-stop");
-    quickStop.setAttribute("aria-label", "Çeviriyi durdur");
-    summary.append(badge, direction, quickStop);
-
-    const controls = document.createElement("div");
-    controls.id = "meetlate-controls";
-    const status = document.createElement("p");
-    status.className = "ml-panel-status";
+  function createFlow(direction, getOptions, update, onClose) {
+    const incoming = direction === "incoming";
+    const label = incoming ? "Gelen" : "Giden";
+    const defaults = {
+      idle: incoming ? "Çevrilen uzak sesi kendi kulaklığında duy." : "Mikrofonunu çevirip toplantıya gönder.",
+      starting: "Yerel backend’e bağlanılıyor…",
+      live: incoming ? "Gelen çeviri kulaklığa gönderilecek." : "Çeviri açık. Bir cümle söyle ve kısa bir ara ver.",
+      silent: "Giden ses kapalı. İstersen toplantı mikrofonuna dönebilirsin.",
+      restoring: "Toplantı mikrofonuna dönülüyor…",
+    };
+    const statusChannel = incoming ? "meetlate:incoming-status" : "meetlate:status";
+    const mediaChannel = incoming ? "meetlate:incoming-media" : "meetlate:media";
+    const root = element("section", "ml-flow");
+    root.dataset.direction = direction;
+    const header = element("div", "ml-flow-heading");
+    const badge = element("span", "ml-state");
+    header.append(element("h3", "", `${label} çeviri`), badge);
+    const status = element("p", "ml-panel-status");
     status.setAttribute("role", "status");
-    const label = document.createElement("label");
-    label.textContent = "Çeviri yönü";
-    label.htmlFor = "meetlate-language";
-    const languages = document.createElement("select");
-    languages.id = label.htmlFor;
-    for (const [value, name] of [["tr", "Türkçe → İngilizce"], ["en", "İngilizce → Türkçe"]]) {
-      const option = document.createElement("option");
-      option.value = value;
-      option.textContent = name;
-      languages.append(option);
-    }
-    const transcriptOption = document.createElement("label");
-    transcriptOption.className = "ml-transcript-option";
-    const transcriptCheckbox = document.createElement("input");
-    transcriptCheckbox.type = "checkbox";
-    transcriptOption.append(transcriptCheckbox, "Konuşma dökümünü yerel olarak kaydet");
-    const start = makeButton("Çeviriyi başlat", "primary");
-    const stop = makeButton("Çeviriyi durdur", "stop");
-    const restore = makeButton("Toplantı mikrofonuna dön");
-    const actions = document.createElement("div");
-    actions.className = "ml-panel-actions";
-    actions.append(start, stop, restore);
-    const dropped = document.createElement("p");
-    dropped.className = "ml-panel-warning";
+    const buttons = element("div", "ml-panel-actions");
+    const start = makeButton(`${label} çeviriyi başlat`, "primary");
+    const stop = makeButton(`${label} çeviriyi durdur`, "stop");
+    const restore = incoming ? null : makeButton("Toplantı mikrofonuna dön");
+    buttons.append(start, stop);
+    if (restore) buttons.append(restore);
+    const dropped = element("p", "ml-panel-warning");
     dropped.setAttribute("role", "status");
     dropped.hidden = true;
-    controls.append(status, label, languages, transcriptOption, actions, dropped);
-    panel.append(header, summary, controls);
-    document.body.append(panel);
+    root.append(header, status, buttons, dropped);
 
     let run;
     let state = "connecting";
     let detail = "Toplantı ses bağlantısı aranıyor…";
     let notice = "";
-    let expanded = true;
-    let saveTranscript = false;
 
     function render() {
-      const focused = document.activeElement;
-      status.textContent = notice || detail || states[state] ||
-        "Panel bağlantısı kurulamadı. Bu sekme eklentiden önce açıldıysa bir kez yenile.";
-      const stopping = Boolean(run?.halted);
       const restoring = state === "silent" || state === "restoring";
       const active = Boolean(run) && !restoring;
-      const visibleState = stopping && !restoring ? "stopping" : active && state === "idle" ? "starting" : state;
-
-      badge.textContent = visibleState === "stopping" ? "Kapanıyor" : statusLabels[visibleState];
+      const visibleState = run?.halted && !restoring ? "stopping" :
+        active && state === "idle" ? "starting" : notice && state === "idle" ? "attention" : state;
       badge.dataset.state = visibleState;
-      if (notice && state === "idle" && !run) {
-        badge.dataset.state = "attention";
-        badge.textContent = "Kontrol gerekli";
-      }
-      direction.hidden = expanded;
-      direction.textContent = languages.value === "tr" ? "TR → EN" : "EN → TR";
-      direction.setAttribute("aria-label", languages.selectedOptions[0].textContent);
-      controls.hidden = !expanded;
-      toggle.setAttribute("aria-expanded", String(expanded));
-      toggle.setAttribute("aria-label", expanded ? "Meetlate panelini küçült" : "Meetlate panelini genişlet");
-      if (expanded) badge.removeAttribute("role");
-      else badge.setAttribute("role", "status");
-
-      languages.disabled = Boolean(run) || state !== "idle";
-      transcriptCheckbox.checked = saveTranscript;
-      transcriptCheckbox.disabled = languages.disabled;
+      badge.textContent = statusLabels[visibleState];
+      status.textContent = notice || detail || defaults[state] ||
+        "Panel bağlantısı kurulamadı. Meet sekmesini yenile.";
       start.hidden = active || restoring;
-      start.disabled = languages.disabled;
+      start.disabled = Boolean(run) || state !== "idle";
       stop.hidden = !active;
-      stop.disabled = stopping;
-      stop.textContent = stopping ? "Çeviri duruyor…" : "Çeviriyi durdur";
-      quickStop.hidden = expanded || !active || stopping;
-      restore.hidden = !restoring;
-      restore.disabled = state === "restoring";
-      restore.textContent = restore.disabled ? "Mikrofona dönülüyor…" : "Toplantı mikrofonuna dön";
-
-      if (panel.contains(focused) && focused.closest("[hidden]")) {
-        const next = expanded && [start, stop, restore].find((button) => !button.hidden && !button.disabled);
-        (next || toggle).focus();
+      stop.disabled = Boolean(run?.halted);
+      stop.textContent = stop.disabled ? "Çeviri duruyor…" : `${label} çeviriyi durdur`;
+      if (restore) {
+        restore.hidden = !restoring;
+        restore.disabled = state === "restoring";
+        restore.textContent = restore.disabled ? "Mikrofona dönülüyor…" : "Toplantı mikrofonuna dön";
       }
     }
-
-    expandPanel = () => { expanded = true; render(); };
-    toggle.addEventListener("click", () => { expanded = !expanded; render(); });
-    languages.addEventListener("change", render);
-    transcriptCheckbox.addEventListener("click", (event) => {
-      if (!event.isTrusted) {
-        event.preventDefault();
-        return;
-      }
-      saveTranscript = transcriptCheckbox.checked;
-    });
-    panel.addEventListener("keydown", (event) => {
-      event.stopPropagation();
-      if (event.key === "Escape" && expanded) {
-        expanded = false;
-        render();
-        toggle.focus();
-      }
-    });
 
     function close(current, message) {
       if (run !== current) return;
       run = undefined;
-      saveTranscript = false;
       clearTimeout(current.timeout);
       current.port?.disconnect();
       if (message) notice = message;
-      render();
+      onClose();
+      update();
     }
 
     function stopLocal(current) {
       current.halted = true;
-      send("stop", { runId: current.id });
-      render();
+      send(direction, "stop", { runId: current.id });
+      update();
+    }
+
+    function stopTranslation(event) {
+      if (!event.isTrusted || !run || run.halted) return;
+      run.drain = true;
+      stopLocal(run);
     }
 
     function openBackend(current) {
-      current.port = chrome.runtime.connect({ name: "meetlate:outgoing" });
+      current.port = chrome.runtime.connect({ name: `meetlate:${direction}` });
       current.port.onMessage.addListener((message) => {
         if (run !== current) return;
         if (message.type === "halt" || message.type === "ended") {
@@ -206,19 +122,17 @@
             current.remoteStop = true;
             stopLocal(current);
           }
-          if (current.remoteStop || message.message.includes("kapatılamadı")) {
-            notice = message.message;
-          }
+          if (current.remoteStop || message.message.includes("kapatılamadı")) notice = message.message;
           if (message.type === "ended") close(current);
-          else render();
+          else update();
           return;
         }
         if (current.halted) return;
         if (message.type === "ready") {
           current.ready = true;
-          send("start", { runId: current.id });
+          send(direction, "start", { runId: current.id });
         }
-        if (message.type === "ack") send("ack", { runId: current.id });
+        if (message.type === "ack") send(direction, "ack", { runId: current.id });
         if (message.type === "wav") {
           const wav = decode(message.audio, maxWavBytes);
           if (!isWav(wav)) {
@@ -226,21 +140,21 @@
             stopLocal(current);
             return;
           }
-          send("wav", { runId: current.id, wav }, [wav]);
-          detail = "Çeviri sesi toplantıya gönderiliyor.";
-          render();
+          send(direction, "wav", { runId: current.id, wav }, [wav]);
+          detail = incoming ? "Çeviri sesi kulaklıkta oynatılıyor." : "Çeviri sesi toplantıya gönderiliyor.";
+          update();
         }
         if (message.type === "speech_start") {
-          detail = "Konuşma algılandı.";
-          render();
+          detail = incoming ? "Karşı tarafın konuşması algılandı." : "Konuşma algılandı.";
+          update();
         }
         if (message.type === "speech_end") {
           detail = "Yerel backend konuşmayı çeviriyor…";
-          render();
+          update();
         }
         if (message.type === "speech_discarded" || message.type === "translation_failed") {
-          detail = "Bu konuşma bölümü çevrilemedi. Tekrar konuşabilirsin.";
-          render();
+          detail = "Bu konuşma bölümü çevrilemedi.";
+          update();
         }
         if (message.type === "queue_full") {
           dropped.hidden = false;
@@ -257,41 +171,35 @@
 
     start.addEventListener("click", (event) => {
       if (!event.isTrusted || run || state !== "idle") return;
-      const current = { id: crypto.randomUUID(), source: languages.value, saveTranscript, dropped: 0 };
+      const current = { id: crypto.randomUUID(), ...getOptions(), dropped: 0 };
       run = current;
       notice = "";
       dropped.hidden = true;
       current.timeout = setTimeout(() => {
         stopLocal(current);
-        close(current, "Mikrofon veya yerel backend zamanında yanıt vermedi.");
+        close(current, "Meet ses izi veya yerel backend zamanında yanıt vermedi.");
       }, 36000);
-      render();
-      send("prepare", { runId: current.id });
+      update();
+      send(direction, "prepare", { runId: current.id });
     });
-    function stopTranslation(event) {
-      if (!event.isTrusted || !run || run.halted) return;
-      run.drain = true;
-      stopLocal(run);
-    }
     stop.addEventListener("click", stopTranslation);
-    quickStop.addEventListener("click", stopTranslation);
-    restore.addEventListener("click", (event) => {
+    restore?.addEventListener("click", (event) => {
       if (!event.isTrusted) return;
       notice = "";
-      send("restore");
+      send(direction, "restore");
     });
     window.addEventListener("message", (event) => {
       const data = event.data;
       if (event.source !== window || event.origin !== location.origin) return;
-      if (data?.channel === "meetlate:status" && Object.hasOwn(states, data.status) &&
+      if (data?.channel === statusChannel && Object.hasOwn(defaults, data.status) &&
           typeof data.detail === "string" && data.detail.length <= 200) {
         state = data.status;
         detail = data.detail;
         if (state === "live" && run?.ready) clearTimeout(run.timeout);
-        render();
+        update();
         return;
       }
-      if (data?.channel !== "meetlate:media" || !run || data.runId !== run.id) return;
+      if (data?.channel !== mediaChannel || !run || data.runId !== run.id) return;
       if (data.type === "ended") {
         run.halted = true;
         clearTimeout(run.timeout);
@@ -301,21 +209,125 @@
       }
       if (run.halted) return;
       if (data.type === "prepared" && !run.port) openBackend(run);
-      if (!run.ready) return;
-      if (data.type === "pcm" && state === "live" && data.frame instanceof ArrayBuffer &&
-          data.frame.byteLength === frameBytes) {
+      if (!run.ready || state !== "live") return;
+      if (data.type === "pcm" && data.frame instanceof ArrayBuffer && data.frame.byteLength === frameBytes) {
         run.port.postMessage({ type: "pcm", audio: encode(data.frame) });
       }
-      if (data.type === "played" && state === "live") run.port.postMessage({ type: "played" });
+      if (data.type === "played") run.port.postMessage({ type: "played" });
     });
     window.addEventListener("pagehide", () => { if (run) close(run); });
+    send(direction, "status");
+    setTimeout(() => { if (state === "connecting") { detail = ""; update(); } }, 1000);
+    return {
+      root, render, stopTranslation,
+      get running() { return Boolean(run); },
+      get stoppable() { return Boolean(run) && !run.halted; },
+    };
+  }
+
+  function openPanel() {
+    if (panel) {
+      if (!panel.isConnected) document.body.append(panel);
+      expandPanel();
+      panel.focus();
+      return;
+    }
+    panel = element("section", "meetlate-shell");
+    panel.id = "meetlate-live-panel";
+    panel.tabIndex = -1;
+    panel.setAttribute("aria-label", "Meetlate canlı çeviri");
+
+    const header = element("header", "ml-panel-header");
+    const brand = element("div", "ml-heading");
+    const mark = element("span", "ml-mark");
+    mark.setAttribute("aria-hidden", "true");
+    const titles = element("div");
+    titles.append(element("h2", "ml-title", "Meetlate"), element("p", "ml-subtitle", "Canlı ses çevirisi"));
+    brand.append(mark, titles);
+    const toggle = makeButton("");
+    toggle.classList.add("ml-panel-toggle");
+    toggle.setAttribute("aria-controls", "meetlate-controls");
+    header.append(brand, toggle);
+    const summary = element("div", "ml-panel-summary");
+    const badge = element("span", "ml-state");
+    badge.setAttribute("role", "status");
+    const compactDirection = element("span", "ml-compact-direction");
+    const quickStop = makeButton("Durdur", "stop");
+    quickStop.classList.add("ml-quick-stop");
+    summary.append(badge, compactDirection, quickStop);
+
+    const controls = element("div");
+    controls.id = "meetlate-controls";
+    const label = element("label", "", "Benim dilim → karşı tarafın dili");
+    label.htmlFor = "meetlate-language";
+    const languages = element("select");
+    languages.id = label.htmlFor;
+    for (const [value, name] of [["tr", "Türkçe → İngilizce"], ["en", "İngilizce → Türkçe"]]) {
+      const option = element("option", "", name);
+      option.value = value;
+      languages.append(option);
+    }
+    const transcriptOption = element("label", "ml-transcript-option");
+    const transcriptCheckbox = element("input");
+    transcriptCheckbox.type = "checkbox";
+    transcriptOption.append(transcriptCheckbox, "Konuşma dökümünü yerel olarak kaydet");
+
+    let expanded = true;
+    let saveTranscript = false;
+    const getOptions = () => ({ source: languages.value, saveTranscript });
+    const onClose = () => { if (!flows.some((flow) => flow.running)) saveTranscript = false; };
+    const flows = ["outgoing", "incoming"].map((direction) => createFlow(direction, getOptions, render, onClose));
+    controls.append(label, languages, transcriptOption, ...flows.map((flow) => flow.root));
+    panel.append(header, summary, controls);
+    document.body.append(panel);
+
+    function render() {
+      const focused = document.activeElement;
+      for (const flow of flows) flow.render();
+      const [outgoing, incoming] = flows;
+      const count = flows.filter((flow) => flow.stoppable).length;
+      badge.dataset.state = count ? "live" : "idle";
+      badge.textContent = count === 2 ? "İki yön etkin" : outgoing.stoppable ?
+        "Giden çeviri etkin" : incoming.stoppable ? "Gelen çeviri etkin" : "Çeviri kapalı";
+      const source = languages.value === "tr" ? "TR" : "EN";
+      const target = source === "TR" ? "EN" : "TR";
+      compactDirection.textContent = count === 2 ? `${source} ↔ ${target}` : incoming.stoppable ?
+        `${target} → ${source}` : `${source} → ${target}`;
+      quickStop.hidden = !count;
+      quickStop.textContent = count === 2 ? "İkisini durdur" : "Durdur";
+      summary.hidden = expanded;
+      controls.hidden = !expanded;
+      toggle.setAttribute("aria-expanded", String(expanded));
+      toggle.setAttribute("aria-label", expanded ? "Meetlate panelini küçült" : "Meetlate panelini genişlet");
+      languages.disabled = flows.some((flow) => flow.running);
+      transcriptCheckbox.checked = saveTranscript;
+      transcriptCheckbox.disabled = languages.disabled;
+
+      if (panel.contains(focused) && focused.closest("[hidden]")) {
+        const next = expanded && focused.closest(".ml-flow")?.querySelector(".ml-panel-actions button:not([hidden]):not(:disabled)");
+        (next || toggle).focus();
+      }
+    }
+
+    expandPanel = () => { expanded = true; render(); };
+    toggle.addEventListener("click", () => { expanded = !expanded; render(); });
+    quickStop.addEventListener("click", (event) => { for (const flow of flows) flow.stopTranslation(event); });
+    transcriptCheckbox.addEventListener("click", (event) => {
+      if (!event.isTrusted) {
+        event.preventDefault();
+        return;
+      }
+      saveTranscript = transcriptCheckbox.checked;
+    });
+    panel.addEventListener("keydown", (event) => {
+      event.stopPropagation();
+      if (event.key === "Escape" && expanded) {
+        expanded = false;
+        render();
+        toggle.focus();
+      }
+    });
     render();
-    send("status");
-    setTimeout(() => {
-      if (state !== "connecting") return;
-      detail = "";
-      render();
-    }, 1000);
     panel.focus();
   }
 

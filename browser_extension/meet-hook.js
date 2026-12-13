@@ -20,6 +20,22 @@
     },
   });
 
+  globalThis.MeetlateRemoteAudioTracks = () => {
+    const tracks = new Set();
+    for (const peer of peers) {
+      if (peer.connectionState === "closed") peers.delete(peer);
+      if (peer.connectionState !== "connected") continue;
+      for (const { currentDirection, receiver } of peer.getTransceivers()) {
+        const track = receiver?.track;
+        if ((currentDirection === "sendrecv" || currentDirection === "recvonly") &&
+            track?.kind === "audio" && track.readyState === "live") {
+          tracks.add(track);
+        }
+      }
+    }
+    return [...tracks];
+  };
+
   function report(next, detail = "") {
     status = next;
     statusDetail = detail;

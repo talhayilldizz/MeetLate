@@ -1,11 +1,16 @@
 (() => {
   class LiveAudio {
-    constructor() {
+    constructor(output = "meeting") {
       this.context = new AudioContext();
-      this.destination = this.context.createMediaStreamDestination();
-      this.destination.channelCount = 1;
-      this.track = this.destination.stream.getAudioTracks()[0];
-      this.track.enabled = false;
+      if (output === "local") {
+        this.destination = this.context.destination;
+      } else {
+        this.destination = this.context.createMediaStreamDestination();
+        this.destination.channelCount = 1;
+        this.track = this.destination.stream.getAudioTracks()[0];
+        this.track.enabled = false;
+      }
+      this.inputs = new Map();
       this.queue = [];
       this.closed = false;
     }
@@ -13,7 +18,6 @@
     async prepare(workletUrl, original, onFrame, onFailure) {
       await this.context.audioWorklet.addModule(workletUrl);
       if (this.closed) return;
-      this.microphone = this.context.createMediaStreamSource(new MediaStream([original]));
       this.capture = new AudioWorkletNode(this.context, "meetlate-pcm", {
         channelCount: 1,
         channelCountMode: "explicit",
@@ -21,15 +25,34 @@
       });
       this.capture.port.onmessage = ({ data }) => {
         if (data.type === "pcm") onFrame(data.frame);
-        if (data.type === "overflow") onFailure("Mikrofon kuyruğu doldu. Çeviri durduruldu.");
+        if (data.type === "overflow") onFailure("Ses yakalama kuyruğu doldu. Çeviri durduruldu.");
       };
-      this.capture.onprocessorerror = () => onFailure("Mikrofon işleme modülü durdu.");
+      this.capture.onprocessorerror = () => onFailure("Ses işleme modülü durdu.");
+      this.mix = this.context.createGain();
+      this.mix.connect(this.capture);
+      this.setInputTracks(Array.isArray(original) ? original : [original]);
+    }
+
+    setInputTracks(tracks) {
+      for (const [track, node] of this.inputs) {
+        if (!tracks.includes(track)) {
+          node.disconnect();
+          this.inputs.delete(track);
+        }
+      }
+      for (const track of tracks) {
+        if (this.inputs.has(track)) continue;
+        const node = this.context.createMediaStreamSource(new MediaStream([track]));
+        node.connect(this.mix);
+        this.inputs.set(track, node);
+      }
+      this.mix.gain.value = 1 / Math.max(1, this.inputs.size);
     }
 
     start() {
-      this.track.enabled = true;
+      if (this.track) this.track.enabled = true;
+      // The worklet emits silence. Only WAV players feed the playback destination.
       this.capture.connect(this.context.destination);
-      this.microphone.connect(this.capture);
     }
 
     acknowledgeFrame() {
@@ -70,8 +93,10 @@
     close() {
       if (this.closed) return;
       this.closed = true;
-      this.track.enabled = false;
-      this.track.stop();
+      if (this.track) {
+        this.track.enabled = false;
+        this.track.stop();
+      }
       this.queue.length = 0;
       if (this.player) {
         this.player.onended = null;
@@ -83,7 +108,9 @@
         this.capture.port.close();
         this.capture.disconnect();
       }
-      this.microphone?.disconnect();
+      for (const node of this.inputs.values()) node.disconnect();
+      this.inputs.clear();
+      this.mix?.disconnect();
       void this.context.close().catch(() => {});
     }
   }

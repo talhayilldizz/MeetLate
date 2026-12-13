@@ -86,3 +86,13 @@ test("rejects mismatched, unpaired, oversize or malformed WAV payloads", () => {
   assert.equal(decode(encode(wav), 43), null);
   assert.equal(decode("%%%", 44), null);
 });
+
+test("incoming validates its own direction and rejects outgoing WAV metadata", () => {
+  const protocol = new StreamProtocol(sessionId, "incoming");
+  assert.throws(() => protocol.read(ready), /PCM/);
+  const reverseReady = { ...JSON.parse(ready), direction: "incoming" };
+  assert.deepEqual(protocol.read(JSON.stringify(reverseReady)), { type: "stream_ready" });
+  assert.throws(() => protocol.read(JSON.stringify(translated)), /eşleşmiyor/);
+  protocol.read(JSON.stringify({ ...translated, direction: "incoming" }));
+  assert.deepEqual(protocol.read(wav), { type: "wav", buffer: wav });
+});

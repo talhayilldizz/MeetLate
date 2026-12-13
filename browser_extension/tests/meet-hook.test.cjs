@@ -59,10 +59,11 @@ function fixture() {
       data: { channel: "meetlate:command", type, runId, ...fields },
     });
   }
-  runInNewContext(hook, {
+  const context = {
     MeetlateLiveAudio: LiveAudio, RTCRtpSender: Sender, window, location, navigator,
     AbortController, DOMException, setInterval, clearInterval, setTimeout, clearTimeout,
-  });
+  };
+  runInNewContext(hook, context);
   dispatch("configure", window, location.origin, { url: "chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/audio/pcm-worklet.js" });
 
   function connect() {
@@ -75,6 +76,7 @@ function fixture() {
   }
   return {
     ...connect(), connect, Track, navigator, location,
+    remoteAudioTracks: context.MeetlateRemoteAudioTracks,
     status: () => messages.at(-1)?.status,
     async command(type, source = window, origin = location.origin) {
       dispatch(type, source, origin);
@@ -186,6 +188,27 @@ test("waits briefly for a negotiating microphone instead of requiring a reload",
   await delay(150);
   assert.equal(meet.status(), "live");
   await meet.command("stop");
+});
+
+test("collects only live negotiated receiver audio, even when a track appears twice", () => {
+  const meet = fixture();
+  const remote = new meet.Track(undefined);
+  const ended = new meet.Track(undefined);
+  const video = new meet.Track(undefined);
+  const inactive = new meet.Track(undefined);
+  ended.readyState = "ended";
+  video.kind = "video";
+  for (const track of [remote, remote, ended, video]) {
+    meet.peer.transceivers.push({ currentDirection: "recvonly", receiver: { track } });
+  }
+  meet.peer.transceivers.push({ currentDirection: "sendonly", receiver: { track: inactive } });
+  const tracks = meet.remoteAudioTracks();
+  assert.equal(tracks.length, 1);
+  assert.equal(tracks[0], remote);
+
+  meet.peer.connectionState = "closed";
+  assert.equal(meet.remoteAudioTracks().length, 0);
+  assert.equal(remote.readyState, "live");
 });
 
 test("rejects foreign messages, unsupported paths and ambiguous microphone senders", async () => {

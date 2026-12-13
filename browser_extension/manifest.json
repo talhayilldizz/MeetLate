@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Meetlate",
-  "version": "0.2.3",
-  "description": "Google Meet için yerel, giden canlı ses çevirisi.",
+  "version": "0.3.0",
+  "description": "Google Meet için yerel, çift yönlü canlı ses çevirisi.",
   "minimum_chrome_version": "116",
   "icons": {
     "16": "icons/meetlate-16.png",
@@ -33,7 +33,7 @@
   "content_scripts": [
     {
       "matches": ["https://meet.google.com/*"],
-      "js": ["audio/live-audio.js", "meet-hook.js"],
+      "js": ["audio/live-audio.js", "meet-hook.js", "meet-incoming.js"],
       "run_at": "document_start",
       "world": "MAIN"
     },

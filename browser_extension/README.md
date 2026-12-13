@@ -1,6 +1,6 @@
 # Meetlate tarayıcı eklentisi
 
-Meetlate, Google Meet'te konuştuğun dili yerel backend'de çevirir ve karşı tarafa çevrilmiş sesi gönderir. WebRTC göndericisi, çeviri açıkken fiziksel mikrofon yerine üretilen sesi taşır. Şu anki canlı akış giden ses için çalışır. Karşı tarafın sesini çevirecek gelen akış sonraki kapsamdır.
+Meetlate, Google Meet'te giden konuşmayı toplantıya, gelen konuşmanın çevirisini kendi kulaklığına yönlendirir. Gelen ses özelliği, Meet'in uzak WebRTC ses izlerini kullanan ilk prototiptir.
 
 ## Kurulum
 
@@ -21,20 +21,29 @@ Invoke-RestMethod http://127.0.0.1:8000/api/models/status
 ## İki katılımcıyla canlı test
 
 1. Katılımcılara çeviriden bahset ve test görüşmesine mikrofon açıkken katıl. Meetlate simgesinden **Meet panelini aç** düğmesine bas.
-2. Dil yönünü seç ve **Çeviriyi başlat** düğmesine bas. Panelin çevirinin açık olduğunu bildirmesini bekle. Bağlantı hazırlanırken Meet mikrofonu normal çalışır.
+2. **Benim dilim → karşı tarafın dili** alanını örneğin **Türkçe → İngilizce** olarak ayarla ve **Giden çeviriyi başlat** düğmesine bas. Panelin çevirinin açık olduğunu bildirmesini bekle. Bağlantı hazırlanırken Meet mikrofonu normal çalışır.
 3. Bir cümle söyle ve kısa bir ara ver. Örneğin Türkçe → İngilizce yönünde “Merhaba, bugün toplantımıza başlıyoruz.” de. Karşı katılımcı, sesli İngilizce çeviriyi duyduğunu ve orijinal cümleyi duymadığını doğrulasın.
-4. **Çeviriyi durdur** düğmesine basınca giden ses kesilir. Fiziksel mikrofonu yeniden kullanmak için **Toplantı mikrofonuna dön** düğmesine bas. Meet'te mikrofon kapalıysa bu durum korunur.
+4. **Giden çeviriyi durdur** düğmesine basınca giden ses kesilir. Fiziksel mikrofonu yeniden kullanmak için **Toplantı mikrofonuna dön** düğmesine bas. Meet'te mikrofon kapalıysa bu durum korunur.
 5. Ayrı bir turda çeviri sırasında Meet'te mikrofonu kapat, cihaz değiştir veya görüşmeye yeniden katıl. Çeviri kesildiğinde panelden **Toplantı mikrofonuna dön** ve aynı sekmede çeviriyi tekrar başlat.
 
-Sağ üstteki okla paneli küçültebilirsin. Küçük panelde çeviri durumu ve dil yönü görünür. Çeviri çalışıyorsa **Durdur** düğmesi de kullanılabilir.
+## İki katılımcıyla gelen sesi test et
+
+1. **Benim dilim → karşı tarafın dili** alanında **Türkçe → İngilizce** seç. Gelen akış bu ayarı ters yönde kullanır, yani **İngilizce → Türkçe**.
+2. Kulaklığını bilgisayarında varsayılan ses çıkışı olarak seç. Katılımcıyı bilgilendir ve karşı taraf katıldıktan sonra **Gelen çeviriyi başlat** düğmesine bas.
+3. Karşı taraf “Hello, the meeting starts now” gibi kısa bir İngilizce cümle söylesin ve beklesin. Önce Meet'in normal sesi, ardından Meetlate'in Türkçe çevirisi kulağında duyulmalı. Karşı taraf, Türkçe çevirinin toplantıya geri gitmediğini doğrulasın.
+4. Karşı taraf sessizken aynı cümlenin tekrar tekrar çevrilmediğini kontrol et. **Gelen çeviriyi durdur** düğmesi yerel çeviri sesini keser. Sonra giden çeviriyi açıp aynı görüşmede gelen çeviriyi yeniden başlatarak her yönü ayrı ayrı durdurmayı dene.
+
+Panel **uzak WebRTC ses izi bulunamadı** derse karşı tarafın aynı görüşmede bağlı olup olmadığını kontrol et. İngilizce sesi duyduğun hâlde panel bu mesajı veriyorsa tarayıcı sürümünü ve mesajı kaydet. Bu adım, Meet'in alıcı izlerini bu yöntemle bulmanın mümkün olup olmadığını gösterir.
+
+Sağ üstteki okla paneli küçültebilirsin. Küçük panelde etkin yönler görünür. **Durdur** düğmesi açık akışları kapatır.
 
 Konuşma dökümü varsayılan olarak kapalıdır. Katılımcıları bilgilendirdikten sonra, çeviriyi başlatmadan önce **Konuşma dökümünü yerel olarak kaydet** seçeneğini işaretleyebilirsin. Bu seçim orijinal ve çevrilmiş metni yerel veritabanına kaydeder. Çeviri durduğunda seçim sıfırlanır. Eklenti açtığı oturumlarda rapor üretimini kapalı tutar.
 
-Eklenti, dil yönü ve kayıt tercihi eşleşen bir aktif oturuma bağlanabilir. Durdurma, eklentinin açtığı yerel oturumu kapatır. Haricen açılan bir oturumda yalnızca eklentinin WebSocket akışı durur.
+Eklenti, dil yönü ve kayıt tercihi eşleşen bir aktif oturuma bağlanabilir. İki WebSocket aynı oturum kimliğini kullanır. Eklentinin açtığı yerel oturum son yön durduğunda kapanır. Haricen açılan oturumlarda eklenti kendi WebSocket bağlantılarını kapatır.
 
 ## Ses ve bağlantı
 
-Meet sekmesi, kullanıcının görebildiği panelden açıkça başlatıldığında mevcut mikrofon izini bir AudioWorklet üzerinden okur. Filtreli örnekleme, mono 16 kHz PCM16 little-endian üretir. Her WebSocket ikili mesajı, sessizlik dahil, 1024 byte'tır. Eklentinin service worker'ı yalnızca yerel REST ve WebSocket iletişimini yürütür. Sekmedeki çeviri sesi sadece giden WebRTC izine bağlanır.
+Panelden başlatılan giden akış mikrofon izini, gelen akış ise bağlı uzak WebRTC alıcılarının ses izlerini kendi AudioWorklet düğümünde okur. Filtreli örnekleme, mono 16 kHz PCM16 little-endian üretir. Her WebSocket ikili mesajı, sessizlik dahil, 1024 byte'tır. Eklentinin service worker'ı yerel REST ve WebSocket iletişimini yürütür. Giden çeviri WAV'ı toplantının sentetik giden izine, gelen çeviri WAV'ı tarayıcının yerel ses çıkışına bağlanır. Gelen ses yakalama doğrudan uzak izleri okur.
 
 Worker, backend'in JSON ve WAV mesajlarını sırayla doğrular. Çeviri parçaları FIFO oynatılır. Bağlantı kesilince, mute durumunda veya gönderim kuyruğu dolunca sentetik ses kesilir. **Durdur** hemen sesi keser, backend'e `stop` gönderir ve akışın kapanmasını en fazla 10 saniye bekler. Prototip yerel kullanım içindir. Dağıtım öncesi backend oturum yetkilendirmesi ve Origin doğrulaması ekipçe tamamlanmalı.
 
@@ -46,4 +55,4 @@ node --test browser_extension/tests/meet-hook.test.cjs browser_extension/tests/l
 
 - İki katılımcı önceki WAV prototipini gerçek Google Meet'te doğruladı.
 - Edge 159.0.4402.55 üzerinde yüklü eklentiyle, sahte mikrofon ve yerel test backend'i kullanılarak PCM gönderimi, WAV alımı ve WebRTC oynatma sınandı. Giden seste test WAV'ının frekansı ölçüldü. Durdurma, mute, mikrofona dönüş ve bağlantı hatasında sesi kesme kontrolleri geçti.
-- Kullanıcı gerçek Meet görüşmesinde canlı giden çevirinin çalıştığını bildirdi. Eklenti simgesindeki **Yerel ses demosu** bağımsız WAV testi olarak kullanılabilir.
+- Kullanıcı gerçek Meet görüşmesinde canlı giden çevirinin çalıştığını bildirdi. Gelen akış Edge 159.0.4402.55 üzerinde iki yerel WebRTC ucu ve test backend'iyle sınandı. Farklı test frekanslarıyla yerel oynatma, döngü oluşmaması ve gelen hattı durdururken giden hattın akmaya devam etmesi doğrulandı. İzinli iki katılımcıyla gerçek Meet gelen ses testi sonraki adım.

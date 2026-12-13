@@ -3,8 +3,9 @@ import "./audio-payload.js";
 const { frameBytes, maxWavBytes, isWav } = globalThis.MeetlateAudioPayload;
 
 export class StreamProtocol {
-  constructor(sessionId) {
+  constructor(sessionId, direction = "outgoing") {
     this.sessionId = sessionId;
+    this.direction = direction;
     this.ready = false;
     this.audioSize = 0;
   }
@@ -24,15 +25,15 @@ export class StreamProtocol {
     if (!event || typeof event.type !== "string") throw new Error("Geçersiz backend olayı.");
     if (!this.ready) {
       if (event.type !== "stream_ready" || event.session_id !== this.sessionId ||
-          event.direction !== "outgoing" || event.sample_rate !== 16000 ||
+          event.direction !== this.direction || event.sample_rate !== 16000 ||
           event.channels !== 1 || event.frame_bytes !== frameBytes) {
-        throw new Error("Backend giden ses için beklenen PCM biçimini bildirmedi.");
+        throw new Error("Backend ses yönü veya beklenen PCM biçimini bildirmedi.");
       }
       this.ready = true;
     } else if (event.type === "stream_ready") {
       throw new Error("Backend bağlantı açılış olayını tekrar gönderdi.");
     } else if (event.type === "translation_completed") {
-      if (event.session_id !== this.sessionId || event.direction !== "outgoing") {
+      if (event.session_id !== this.sessionId || event.direction !== this.direction) {
         throw new Error("Çeviri etkin ses oturumuyla eşleşmiyor.");
       }
       if (Object.hasOwn(event, "audio_size")) {

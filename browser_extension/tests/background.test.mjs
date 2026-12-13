@@ -46,8 +46,9 @@ test("honors transcript preferences and only stops owned sessions", async () => 
   const { encode } = globalThis.MeetlateAudioPayload;
 
   function connect(preferences = {}) {
+    const { direction = "outgoing", ...settings } = preferences;
     const port = {
-      name: "meetlate:outgoing",
+      name: `meetlate:${direction}`,
       sender: { id: "test", frameId: 0, tab: { id: 2 }, url: "https://meet.google.com/abc-defg-hij" },
       onMessage: createEvent(),
       onDisconnect: createEvent(),
@@ -55,7 +56,7 @@ test("honors transcript preferences and only stops owned sessions", async () => 
       postMessage(message) { this.messages.push(message); },
     };
     onConnect.emit(port);
-    port.onMessage.emit({ type: "start", source: "tr", ...preferences });
+    port.onMessage.emit({ type: "start", source: "tr", ...settings });
     return port;
   }
   function ready(id) {
@@ -128,4 +129,44 @@ test("honors transcript preferences and only stops owned sessions", async () => 
   recordingOwned.onMessage.emit({ type: "stop" });
   await tick();
   assert.equal(recordingOwned.messages.at(-1).type, "ended");
+
+  // Both directions can start concurrently, even before the REST response arrives.
+  const startCount = requests.filter(({ url }) => url.endsWith("/sessions/start")).length;
+  const stopCount = requests.filter(({ url }) => url.endsWith("/sessions/22/stop")).length;
+  const sockets = [];
+  const OriginalSocket = globalThis.WebSocket;
+  globalThis.WebSocket = class extends OriginalSocket {
+    constructor(url) {
+      super(url);
+      sockets.push(this);
+    }
+  };
+  const incoming = connect({ direction: "incoming" });
+  const outgoing = connect();
+  await tick();
+  assert.deepEqual(sockets.map(({ url }) => url), [
+    "ws://127.0.0.1:8000/api/streaming/22/incoming",
+    "ws://127.0.0.1:8000/api/streaming/22/outgoing",
+  ]);
+  assert.equal(requests.filter(({ url }) => url.endsWith("/sessions/start")).length, startCount + 1);
+  const [inSocket, outSocket] = sockets;
+  for (const [stream, direction] of [[inSocket, "incoming"], [outSocket, "outgoing"]]) {
+    stream.receive({
+      type: "stream_ready", session_id: 22, direction,
+      sample_rate: 16000, channels: 1, frame_bytes: 1024,
+    });
+  }
+  frame(incoming);
+  frame(outgoing);
+  assert.equal(inSocket.sent.length, 1);
+  assert.equal(outSocket.sent.length, 1);
+  incoming.onMessage.emit({ type: "stop", drain: true });
+  assert.equal(inSocket.sent.at(-1), "stop");
+  inSocket.receive({ type: "stream_end", reason: "client_stopped" });
+  frame(outgoing);
+  assert.equal(outSocket.sent.length, 2);
+  assert.equal(requests.filter(({ url }) => url.endsWith("/sessions/22/stop")).length, stopCount);
+  outgoing.onMessage.emit({ type: "stop" });
+  await tick();
+  assert.equal(requests.filter(({ url }) => url.endsWith("/sessions/22/stop")).length, stopCount + 1);
 });

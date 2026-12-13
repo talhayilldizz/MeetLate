@@ -3,7 +3,7 @@ import { StreamProtocol } from "./stream-protocol.mjs";
 const { frameBytes, encode, decode } = globalThis.MeetlateAudioPayload;
 const backend = "http://127.0.0.1:8000";
 const meetRoom = /^https:\/\/meet\.google\.com\/[a-z]{3}-[a-z]{4}-[a-z]{3}\/?(?:[?#]|$)/;
-let activeRun;
+let activeMeeting;
 
 function request(path, options) {
   return fetch(backend + path, {
@@ -26,16 +26,21 @@ function send(run, message) {
 }
 
 async function cleanup(run) {
+  const { meeting } = run;
   let message = run.endMessage;
-  if (run.ownsSession) {
+  meeting.runs.delete(run.direction);
+  if (meeting.runs.size === 0) {
+    meeting.closing = true;
     try {
-      const response = await request(`/api/sessions/${run.sessionId}/stop`, { method: "POST" });
-      if (!response.ok && response.status !== 409) throw new Error();
+      if (meeting.ownsSession) {
+        const response = await request(`/api/sessions/${meeting.sessionId}/stop`, { method: "POST" });
+        if (!response.ok && response.status !== 409) throw new Error();
+      }
     } catch {
       message += " Yerel oturum kapatılamadı. Backend’de aktif oturumu kontrol et.";
     }
+    activeMeeting = undefined;
   }
-  activeRun = undefined;
   send(run, { type: "ended", message });
 }
 
@@ -75,7 +80,7 @@ function relayBackend(run, data) {
         run.lastFrame = performance.now();
         run.frameCredit = 12;
         run.watchdog = setInterval(() => {
-          if (performance.now() - run.lastFrame > 6000) finish(run, "Mikrofon akışı kesildi. Çeviri durduruldu.");
+          if (performance.now() - run.lastFrame > 6000) finish(run, "Ses akışı kesildi. Çeviri durduruldu.");
         }, 1000);
         send(run, { type: "ready" });
         break;
@@ -108,14 +113,15 @@ function relayBackend(run, data) {
 }
 
 function openSocket(run) {
-  const socket = new WebSocket(`ws://127.0.0.1:8000/api/streaming/${run.sessionId}/outgoing`);
+  const { sessionId } = run.meeting;
+  const socket = new WebSocket(`ws://127.0.0.1:8000/api/streaming/${sessionId}/${run.direction}`);
   run.socket = socket;
-  run.protocol = new StreamProtocol(run.sessionId);
+  run.protocol = new StreamProtocol(sessionId, run.direction);
   socket.binaryType = "arraybuffer";
   socket.addEventListener("message", ({ data }) => relayBackend(run, data));
   socket.addEventListener("close", ({ code }) => {
     const messages = {
-      1008: "Yerel oturum geçersiz veya giden ses bağlantısı zaten kullanımda.",
+      1008: "Yerel oturum geçersiz veya bu ses yönü zaten kullanımda.",
       1013: "Yerel modeller bu oturum için hazır değil.",
       1011: "Yerel backend ses akışında hata verdi.",
     };
@@ -124,52 +130,58 @@ function openSocket(run) {
   run.deadline = setTimeout(() => finish(run, "Yerel ses bağlantısı zaman aşımına uğradı."), 7000);
 }
 
-async function start(run, source, saveTranscript) {
+async function openSession(meeting) {
+  const { source, saveTranscript } = meeting;
   const target = source === "tr" ? "en" : "tr";
+  const health = await request("/api/models/status");
+  if (!health.ok) throw new Error("Yerel model durumu okunamadı.");
+  const { status, configuration } = await health.json();
+  if ([...meeting.runs.values()].every((run) => run.phase === "closed")) return;
+  if (status !== "ready") throw new Error("Yerel modeller hazır değil. Backend durumunu kontrol et.");
+  if (configuration?.source_language !== source || configuration.target_language !== target) {
+    throw new Error("Seçili dil yönü yerel backend’de hazır değil. Backend ayarındaki dil yönünü seç.");
+  }
+  const response = await request("/api/sessions/start", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      title: "Meetlate – Google Meet",
+      source_language: source,
+      target_language: target,
+      save_transcript: saveTranscript,
+      generate_report: 0,
+    }),
+  });
+  if (response.status === 409) {
+    const current = await request("/api/sessions/active");
+    const active = current.ok ? await current.json() : null;
+    if (!Number.isSafeInteger(active?.id) || active.id < 1 || active.status !== "active" ||
+        active.source_language !== source || active.target_language !== target ||
+        active.save_transcript !== saveTranscript) {
+      throw new Error("Yerel backend’de başka bir oturum açık. Dil ve kayıt ayarlarını kontrol et.");
+    }
+    meeting.sessionId = active.id;
+  } else if (response.ok) {
+    const session = await response.json();
+    if (!Number.isSafeInteger(session.id) || session.id < 1) throw new Error("Yerel oturum kimliği geçersiz.");
+    meeting.sessionId = session.id;
+    meeting.ownsSession = true;
+    if (session.save_transcript !== saveTranscript) {
+      throw new Error("Yerel oturumun kayıt ayarı seçiminle uyuşmuyor.");
+    }
+  } else if (response.status === 503) {
+    throw new Error("Yerel modeller seçilen dil yönü için hazır değil.");
+  } else {
+    throw new Error("Yerel çeviri oturumu başlatılamadı.");
+  }
+}
+
+async function start(run) {
   try {
-    const health = await request("/api/models/status");
-    if (!health.ok) throw new Error("Yerel model durumu okunamadı.");
-    const { status, configuration } = await health.json();
+    await run.meeting.opening;
     if (run.phase === "closed") return;
-    if (status !== "ready") throw new Error("Yerel modeller hazır değil. Backend durumunu kontrol et.");
-    if (configuration?.source_language !== source || configuration.target_language !== target) {
-      throw new Error("Seçili dil yönü yerel backend’de hazır değil. Backend ayarındaki dil yönünü seç.");
-    }
-    const response = await request("/api/sessions/start", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        title: "Meetlate – Google Meet",
-        source_language: source,
-        target_language: target,
-        save_transcript: saveTranscript,
-        generate_report: 0,
-      }),
-    });
-    if (response.status === 409) {
-      if (run.phase === "closed") return;
-      const current = await request("/api/sessions/active");
-      const active = current.ok ? await current.json() : null;
-      if (!Number.isSafeInteger(active?.id) || active.id < 1 || active.status !== "active" ||
-          active.source_language !== source || active.target_language !== target ||
-          active.save_transcript !== saveTranscript) {
-        throw new Error("Yerel backend’de başka bir oturum açık. Dil ve kayıt ayarlarını kontrol et.");
-      }
-      run.sessionId = active.id;
-    } else if (response.ok) {
-      const session = await response.json();
-      if (!Number.isSafeInteger(session.id) || session.id < 1) throw new Error("Yerel oturum kimliği geçersiz.");
-      run.sessionId = session.id;
-      run.ownsSession = true;
-      if (session.save_transcript !== saveTranscript) {
-        throw new Error("Yerel oturumun kayıt ayarı seçiminle uyuşmuyor.");
-      }
-    } else if (response.status === 503) {
-      throw new Error("Yerel modeller seçilen dil yönü için hazır değil.");
-    } else {
-      throw new Error("Yerel çeviri oturumu başlatılamadı.");
-    }
-    if (run.phase !== "closed") openSocket(run);
+    if (!run.meeting.sessionId) throw new Error("Yerel Meetlate oturumu henüz açılmadı.");
+    openSocket(run);
   } catch (error) {
     finish(run, ["TypeError", "TimeoutError"].includes(error.name)
       ? "127.0.0.1:8000 adresindeki Meetlate backend’ine ulaşılamadı."
@@ -186,12 +198,12 @@ function acceptFrame(run, audio) {
   // Leave margin for render batching and clock differences at ~31 PCM frames/s.
   run.frameCredit = Math.min(12, run.frameCredit + (now - run.lastFrame) / 29);
   if (run.frameCredit < 1) {
-    finish(run, "Mikrofon kareleri beklenenden hızlı geliyor. Çeviri durduruldu.");
+    finish(run, "Ses kareleri beklenenden hızlı geliyor. Çeviri durduruldu.");
     return;
   }
   const frame = decode(audio, frameBytes);
   if (!frame || frame.byteLength !== frameBytes) {
-    finish(run, "Mikrofon verisi beklenen PCM biçiminde değil.");
+    finish(run, "Ses verisi beklenen PCM biçiminde değil.");
     return;
   }
   if (run.socket.readyState !== WebSocket.OPEN || run.socket.bufferedAmount >= 16 * frameBytes) {
@@ -207,18 +219,29 @@ function acceptFrame(run, audio) {
 chrome.runtime.onConnect.addListener((port) => {
   const { sender } = port;
   const tabId = sender?.tab?.id;
-  if (port.name !== "meetlate:outgoing" || sender?.id !== chrome.runtime.id ||
+  if (!["meetlate:outgoing", "meetlate:incoming"].includes(port.name) || sender?.id !== chrome.runtime.id ||
       sender.frameId !== 0 || !Number.isInteger(tabId) || !meetRoom.test(sender.url ?? "")) return;
+  const direction = port.name.slice("meetlate:".length);
+  const room = new URL(sender.url).pathname.replace(/\/$/, "");
   let run;
   port.onMessage.addListener((message) => {
     if (message?.type === "start" && !run && ["tr", "en"].includes(message.source)) {
-      if (activeRun) {
-        port.postMessage({ type: "ended", message: "Bu tarayıcıda bir Meetlate ses akışı açık veya kapanıyor." });
+      const { source } = message;
+      const saveTranscript = message.saveTranscript === true ? 1 : 0;
+      if (activeMeeting && (activeMeeting.closing || activeMeeting.tabId !== tabId ||
+          activeMeeting.documentId !== sender.documentId || activeMeeting.room !== room ||
+          activeMeeting.source !== source || activeMeeting.saveTranscript !== saveTranscript ||
+          activeMeeting.runs.has(direction))) {
+        port.postMessage({ type: "ended", message: "Meetlate oturumu başka bir sekmede, ayarda veya aynı ses yönünde kullanımda." });
         return;
       }
-      run = { port, connected: true, starting: true, phase: "starting", pendingWav: 0 };
-      activeRun = run;
-      void start(run, message.source, message.saveTranscript === true ? 1 : 0);
+      const meeting = activeMeeting ??= {
+        tabId, documentId: sender.documentId, room, source, saveTranscript, runs: new Map(),
+      };
+      run = { port, direction, meeting, connected: true, starting: true, phase: "starting", pendingWav: 0 };
+      meeting.runs.set(direction, run);
+      meeting.opening ??= openSession(meeting);
+      void start(run);
     }
     if (!run || run.phase === "closed") return;
     if (message?.type === "pcm") acceptFrame(run, message.audio);

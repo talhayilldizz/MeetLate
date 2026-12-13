@@ -51,11 +51,7 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  padding: 12px 16px 0;
-}
-
-#meetlate-live-panel:has(.ml-panel-toggle[aria-expanded="false"]) .ml-panel-summary {
-  padding-bottom: 12px;
+  padding: 12px 16px;
 }
 
 #meetlate-live-panel .ml-state {
@@ -92,13 +88,35 @@
   color: var(--ml-warning);
 }
 
-#meetlate-live-panel .ml-compact-direction { color: var(--ml-muted); font-size: 12px; }
 #meetlate-live-panel .ml-quick-stop { min-height: 30px; margin-inline-start: auto; padding: 3px 9px; font-size: 12px; }
+#meetlate-live-panel .ml-compact-direction { color: var(--ml-muted); font-size: 12px; }
 
-#meetlate-controls { padding: 0 16px 16px; }
+#meetlate-controls { padding: 16px; }
+
+#meetlate-controls .ml-flow {
+  margin-top: 12px;
+  padding: 12px;
+  border: 1px solid var(--ml-border);
+  border-radius: 12px;
+  background: var(--ml-surface);
+}
+
+#meetlate-controls .ml-flow-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+#meetlate-controls .ml-flow-heading h3 {
+  margin: 0;
+  color: var(--ml-text);
+  font-size: 14px;
+}
 
 #meetlate-controls .ml-panel-status {
-  margin: 8px 0 16px;
+  margin: 8px 0 0;
   color: var(--ml-muted);
   overflow-wrap: anywhere;
 }
