@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Meetlate",
-  "version": "0.3.2",
+  "version": "0.4.0",
   "description": "Google Meet için yerel, çift yönlü canlı ses çevirisi.",
   "minimum_chrome_version": "116",
   "icons": {
@@ -20,6 +20,7 @@
     }
   },
   "background": { "service_worker": "transport/background.mjs", "type": "module" },
+  "permissions": ["tabCapture", "offscreen"],
   "host_permissions": ["http://127.0.0.1/*"],
   "content_security_policy": {
     "extension_pages": "script-src 'self'; object-src 'self'; connect-src 'self' http://127.0.0.1:8000 ws://127.0.0.1:8000;"
@@ -33,13 +34,13 @@
   "content_scripts": [
     {
       "matches": ["https://meet.google.com/*"],
-      "js": ["audio/live-audio.js", "audio/remote-inputs.js", "meet-hook.js", "meet-incoming.js"],
+      "js": ["audio/live-audio.js", "meet-hook.js"],
       "run_at": "document_start",
       "world": "MAIN"
     },
     {
       "matches": ["https://meet.google.com/*"],
-      "js": ["transport/audio-payload.js", "audio/pcm-meter.js", "meet-panel.js"],
+      "js": ["transport/audio-payload.js", "meet-panel.js"],
       "css": ["theme.css", "meet-panel.css"],
       "run_at": "document_start"
     }

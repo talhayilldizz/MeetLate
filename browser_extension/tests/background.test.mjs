@@ -13,7 +13,34 @@ test("honors transcript preferences and only stops owned sessions", async () => 
   let conflict = false;
   let activeSaveTranscript = 0;
   let socket;
-  globalThis.chrome = { runtime: { id: "test", onConnect } };
+  let capturePort;
+  let captureDenied = false;
+  let captureRequested;
+  globalThis.chrome = {
+    tabCapture: { async getMediaStreamId(options) {
+      captureRequested = options;
+      if (captureDenied) throw new Error("Capture denied");
+      return "test-stream";
+    } },
+    runtime: {
+      id: "test", onConnect,
+      getURL: (path) => `chrome-extension://test/${path}`,
+      async getContexts() { return [{}]; },
+      async sendMessage({ streamId, token }) {
+        assert.equal(streamId, "test-stream");
+        capturePort = {
+          name: "meetlate:tab-audio",
+          sender: { id: "test", url: "chrome-extension://test/tab-audio.html" },
+          onMessage: createEvent(), onDisconnect: createEvent(), messages: [],
+          postMessage(message) { this.messages.push(message); },
+          disconnect() { this.onDisconnect.emit(); },
+        };
+        onConnect.emit(capturePort);
+        capturePort.onMessage.emit({ type: "attach", token });
+        return { ready: true };
+      },
+    },
+  };
   globalThis.fetch = async (url, options) => {
     requests.push({ url, method: options.method, body: options.body });
     if (url.endsWith("/models/status")) {
@@ -144,12 +171,14 @@ test("honors transcript preferences and only stops owned sessions", async () => 
   const incoming = connect({ direction: "incoming" });
   const outgoing = connect();
   await tick();
-  assert.deepEqual(sockets.map(({ url }) => url), [
+  assert.deepEqual(sockets.map(({ url }) => url).sort(), [
     "ws://127.0.0.1:8000/api/streaming/22/incoming",
     "ws://127.0.0.1:8000/api/streaming/22/outgoing",
   ]);
+  assert.deepEqual(captureRequested, { targetTabId: 2 });
   assert.equal(requests.filter(({ url }) => url.endsWith("/sessions/start")).length, startCount + 1);
-  const [inSocket, outSocket] = sockets;
+  const inSocket = sockets.find(({ url }) => url.endsWith("/incoming"));
+  const outSocket = sockets.find(({ url }) => url.endsWith("/outgoing"));
   for (const [stream, direction] of [[inSocket, "incoming"], [outSocket, "outgoing"]]) {
     stream.receive({
       type: "stream_ready", session_id: 22, direction,
@@ -157,9 +186,19 @@ test("honors transcript preferences and only stops owned sessions", async () => 
     });
   }
   frame(incoming);
+  assert.equal(inSocket.sent.length, 0);
+  frame(capturePort);
   frame(outgoing);
   assert.equal(inSocket.sent.length, 1);
   assert.equal(outSocket.sent.length, 1);
+  assert.deepEqual(capturePort.messages.map(({ type }) => type), ["ready", "ack"]);
+  const wav = new Uint8Array(44);
+  wav.set(new TextEncoder().encode("RIFF"));
+  wav.set(new TextEncoder().encode("WAVE"), 8);
+  inSocket.receive({ type: "translation_completed", session_id: 22, direction: "incoming", audio_size: 44, audio_format: "wav" });
+  inSocket.dispatchEvent(new MessageEvent("message", { data: wav.buffer }));
+  assert.equal(capturePort.messages.at(-1).type, "wav");
+  assert.ok(!incoming.messages.some(({ type }) => type === "wav"));
   incoming.onMessage.emit({ type: "stop", drain: true });
   assert.equal(inSocket.sent.at(-1), "stop");
   inSocket.receive({ type: "stream_end", reason: "client_stopped" });
@@ -169,4 +208,10 @@ test("honors transcript preferences and only stops owned sessions", async () => 
   outgoing.onMessage.emit({ type: "stop" });
   await tick();
   assert.equal(requests.filter(({ url }) => url.endsWith("/sessions/22/stop")).length, stopCount + 1);
+
+  captureDenied = true;
+  const failed = connect({ direction: "incoming" });
+  await tick();
+  assert.equal(failed.messages.at(-1).type, "ended");
+  assert.match(failed.messages.at(-1).message, /sekmesinin sesi açılamadı/);
 });

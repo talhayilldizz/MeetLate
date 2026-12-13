@@ -18,102 +18,11 @@
 }
 
 #meetlate-live-panel .ml-panel-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
   padding: 16px;
   background: linear-gradient(120deg, #1b3230, #152423 72%);
 }
 
-#meetlate-live-panel .ml-panel-toggle {
-  width: 36px;
-  min-height: 36px;
-  flex: none;
-  padding: 0;
-}
-
-#meetlate-live-panel .ml-panel-toggle::after {
-  width: 7px;
-  height: 7px;
-  border-right: 2px solid currentColor;
-  border-bottom: 2px solid currentColor;
-  transform: translateY(2px) rotate(225deg);
-  content: "";
-}
-
-#meetlate-live-panel .ml-panel-toggle[aria-expanded="false"]::after {
-  transform: translateY(-2px) rotate(45deg);
-}
-
-#meetlate-live-panel .ml-panel-summary {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  padding: 12px 16px;
-}
-
-#meetlate-live-panel .ml-state {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  padding: 3px 9px;
-  border: 1px solid var(--ml-border);
-  border-radius: 999px;
-  background: var(--ml-surface);
-  color: var(--ml-muted);
-  font-size: 12px;
-  font-weight: 650;
-}
-
-#meetlate-live-panel .ml-state::before {
-  width: 7px;
-  height: 7px;
-  flex: none;
-  border-radius: 100%;
-  background: currentColor;
-  content: "";
-}
-
-#meetlate-live-panel .ml-state[data-state="live"] {
-  border-color: #417e67;
-  background: #18372e;
-  color: var(--ml-accent);
-}
-
-#meetlate-live-panel .ml-state:is([data-state="starting"], [data-state="stopping"], [data-state="attention"]) {
-  border-color: #675438;
-  background: #282319;
-  color: var(--ml-warning);
-}
-
-#meetlate-live-panel .ml-quick-stop { min-height: 30px; margin-inline-start: auto; padding: 3px 9px; font-size: 12px; }
-#meetlate-live-panel .ml-compact-direction { color: var(--ml-muted); font-size: 12px; }
-
 #meetlate-controls { padding: 16px; }
-
-#meetlate-controls .ml-flow {
-  margin-top: 12px;
-  padding: 12px;
-  border: 1px solid var(--ml-border);
-  border-radius: 12px;
-  background: var(--ml-surface);
-}
-
-#meetlate-controls .ml-flow-heading {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-#meetlate-controls .ml-flow-heading h3 {
-  margin: 0;
-  color: var(--ml-text);
-  font-size: 14px;
-}
 
 #meetlate-controls .ml-panel-status {
   margin: 8px 0 0;
@@ -156,33 +65,3 @@
 }
 
 #meetlate-controls .ml-panel-actions { display: grid; margin-top: 12px; }
-
-#meetlate-controls .ml-panel-warning {
-  margin: 12px 0 0;
-  padding: 8px 10px;
-  border-radius: 8px;
-  background: #282319;
-  color: var(--ml-warning);
-  font-size: 12px;
-}
-
-#meetlate-controls .ml-incoming-diagnostics {
-  margin-top: 12px;
-  color: var(--ml-muted);
-  font-size: 12px;
-}
-
-#meetlate-controls .ml-incoming-diagnostics summary {
-  cursor: pointer;
-  font-weight: 650;
-}
-
-#meetlate-controls .ml-incoming-diagnostics pre {
-  margin: 8px 0 0;
-  padding: 9px;
-  border: 1px solid var(--ml-border);
-  border-radius: 8px;
-  white-space: pre-wrap;
-  font: inherit;
-  user-select: text;
-}
