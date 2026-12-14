@@ -4,7 +4,7 @@ Bu dosya repo genelinde insan geliştiriciler ve Codex/AI kodlama ajanları içi
 
 ## 1. Proje ve hedef
 
-Meetlate, Windows odaklı lokal AI toplantı çevirisi projesidir. AI inference ve isteğe bağlı kayıtlar yerelde kalır. TR↔EN ilk kapsamdır. React + Tauri masaüstü arayüzü planlanır. Ekip kararı: toplantı entegrasyonu tarayıcı eklentisiyle yapılacak; VB-CABLE, özel kernel driver, native uygulama injection veya platform botu ekleme. Chrome/Edge web toplantısı desteği hedef; native Zoom/Teams/Discord istemcileri henüz kapsamda değil. AI backend'i web servisine/buluta taşıma.
+Meetlate, Windows odaklı lokal AI toplantı çevirisi projesidir. AI inference ve isteğe bağlı kayıtlar yerelde kalır. TR↔EN ilk kapsamdır. React ve Vite arayüzü tarayıcıda çalışır. Ekip kararı: toplantı entegrasyonu tarayıcı eklentisiyle yapılacak; VB-CABLE, özel kernel driver, native uygulama injection veya platform botu ekleme. Chrome/Edge web toplantısı desteği hedef; native Zoom/Teams/Discord istemcileri henüz kapsamda değil. AI backend'i web servisine/buluta taşıma.
 
 Talha backend ve Audio Bridge'i koordine eder. Furkan `browser_extension/` geliştirmesinden sorumlu. Önce küçük bir PoC ile gerçek toplantıda ses değişimini kanıtla, sonra kapsamı genişlet. Google Meet ilk PoC için öneridir, doğrulanmış uyumluluk değildir.
 
@@ -27,7 +27,8 @@ Talha backend ve Audio Bridge'i koordine eder. Furkan `browser_extension/` geli�
 - `TranscriptController.save_translated_transcript()`: dosya ve canlı çeviri için ortak kayıt noktası. Aktiflik/izin kontrolü ve transaction korunur. `require_active=True` dosya akışında 409 davranışı; varsayılan False streaming'de kayıt yok. `BEGIN IMMEDIATE` öncesi açık transaction olmamalı; inference sırasında DB transaction tutma. Manuel transcript endpoint'inin 404/409/403 davranışını koru.
 - `audio_bridge/`: Windows host Python istemcisi; Docker dışında çalışır. Dinamik cihaz ve format seçimi, resampling ve oynatma. Eklentinin zorunlu bağımlılığı değildir; regresyon ve demo aracı olarak koru. ID'leri sabitleme.
 - `browser_extension/`: Furkan'ın yeni, bağımsız bileşeni. Yerel WS/REST istemcisi; AI inference veya DB yazımı içermez. Eklenti kaynakları ve build bağımlılıkları kendi klasöründe. Gerekirse TypeScript, Vite/esbuild gibi küçük araç seti; seçim ve komutlar kendi README'sine yazılsın.
-- `frontend/`, `desktop/`, rapor/agent/RAG: planlanan bileşenler; canlı çeviri yoluna agent ekleme. Görev dışı değişiklik yapma.
+- `frontend/`: React ve Vite tabanlı yerel web arayüzü. Oturum, dil, kayıt ve transkript işlemleri mevcut backend API’si üzerinden yürütülür. Toplantı sesi tarayıcı eklentisinin sorumluluğundadır.
+- Rapor/agent/RAG planlanan bileşenlerdir. Canlı çeviri yoluna agent ekleme.
 
 ## 4. Çalışan API sözleşmesi
 

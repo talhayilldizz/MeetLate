@@ -1,0 +1,35 @@
+.switch {
+  position: relative;
+  width: 44px;
+  height: 25px;
+  padding: 0;
+  border: none;
+  border-radius: 30px;
+  background: #d1d9d4;
+  flex-shrink: 0;
+  transition: background 180ms ease;
+}
+
+.switch.checked {
+  background: var(--color-primary);
+}
+
+.switch-thumb {
+  position: absolute;
+  width: 19px;
+  height: 19px;
+  top: 3px;
+  left: 3px;
+  border-radius: 50%;
+  background: #ffffff;
+  transition: transform 180ms ease;
+}
+
+.switch.checked .switch-thumb {
+  transform: translateX(19px);
+}
+
+.switch:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}

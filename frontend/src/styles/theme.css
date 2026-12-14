@@ -1,0 +1,43 @@
+:root {
+  color-scheme: light;
+
+  /* Brand */
+  --color-primary: #234c3e;
+  --color-accent: #8ee5c3;
+  --color-secondary: #1a3e34;
+  --color-accent-hover: #a6efd4;
+
+  /* Main content */
+  --color-background: #f6f8f7;
+  --color-surface: #ffffff;
+  --color-surface-hover: #eef2ef;
+  --color-border: #dfe6e1;
+
+  /* Main typography */
+  --color-text: #202923;
+  --color-text-muted: #758079;
+
+  /* Sidebar */
+  --color-sidebar: #193c31;
+  --color-sidebar-text: #edf5f0;
+  --color-sidebar-muted: #a1bdb0;
+  --color-sidebar-border: #36594b;
+  --color-sidebar-hover: #25483b;
+  --color-sidebar-active: #305b4b;
+
+  /* Status */
+  --color-success: #26845b;
+  --color-warning: #b78124;
+  --color-error: #c94b4b;
+
+  /* Layout */
+  --sidebar-width: 240px;
+
+  /* Border radius */
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+
+  /* Typography */
+  --font-family: "Inter", "Segoe UI", sans-serif;
+}

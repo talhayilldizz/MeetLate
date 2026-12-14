@@ -2,9 +2,9 @@
 
 **Tamamen yerel yapay zekâ ile çift yönlü, sesli toplantı çevirisi.**
 
-Meetlate, farklı dillerde konuşan kişilerin aynı toplantıda iletişim kurmasını hedefleyen bir masaüstü uygulaması projesidir. Konuşma algılama, metne dönüştürme, çeviri ve ses üretimi kullanıcının bilgisayarında gerçekleşir. Toplantı sesleri harici bir yapay zekâ servisine gönderilmez. Toplantı platformunun kendi normal medya trafiği ise devam eder.
+Meetlate, farklı dillerde konuşan kişilerin aynı toplantıda iletişim kurmasını sağlayan yerel bir toplantı çevirisi projesidir. Konuşma algılama, metne dönüştürme, çeviri ve ses üretimi kullanıcının bilgisayarında gerçekleşir. Toplantı sesleri harici bir yapay zekâ servisine gönderilmez. Toplantı platformunun kendi normal medya trafiği ise devam eder.
 
-> **Geliştirme durumu:** Backend ve Windows Audio Bridge prototipi çalışıyor. Tarayıcı eklentisi, masaüstü arayüzü ve toplantı sonrası AI raporları geliştirme aşamasındadır. Ürün henüz Google Meet/Zoom/Teams/Discord üzerinde doğrulanmış bir çift yönlü çeviri uygulaması değildir.
+> **Geliştirme durumu:** Backend ve Windows Audio Bridge prototipi çalışıyor. Google Meet eklentisi, yerel web arayüzü ve toplantı sonrası AI raporları geliştirme aşamasında.
 
 ## Ürün hedefi ve son mimari kararı
 
@@ -12,7 +12,7 @@ Meetlate, farklı dillerde konuşan kişilerin aynı toplantıda iletişim kurma
 - **Incoming:** Karşı tarafın sesi → STT → çeviri → TTS → kullanıcının kulaklığı.
 - İsteğe bağlı konuşma dökümü, toplantı özeti, kararlar ve görevler; ileride yerel RAG.
 - Sürücü kurmadan toplantı entegrasyonu: Chrome/Edge için Manifest V3 tarayıcı eklentisi geliştirme kararı alındı. İlk doğrulama tek bir web toplantısı platformunda yapılacak (Google Meet önerilen PoC); diğer web platformları ayrı uyumluluk testleri gerektirir. Native masaüstü toplantı istemcileri bu yöntemin kapsamı dışındadır.
-- React + Tauri masaüstü uygulaması hedefi değişmedi. Eklenti yalnızca tarayıcı ses köprüsüdür; AI backend yerelde kalır.
+- Oturum, dil ve transkript yönetimi için React ile yerel bir web arayüzü geliştiriliyor. Eklenti toplantının ses köprüsüdür. AI backend kullanıcının bilgisayarında çalışır.
 
 ## Mimari
 
@@ -42,7 +42,8 @@ flowchart LR
     end
     EXT <-->|localhost PCM / JSON + WAV| WS
     BR[Windows Audio Bridge - mevcut test istemcisi] <-->|localhost| WS
-    UI[React + Tauri - planlanan] -. oturum ve ayarlar .-> WS
+    UI[React web arayüzü] -. oturum ve ayarlar .-> REST[FastAPI REST]
+    REST --> DB
 ```
 
 ### Teknoloji yığını
@@ -57,7 +58,7 @@ flowchart LR
 | TTS | Piper, Türkçe DFKI ve İngilizce Lessac medium sesleri |
 | Windows Audio Bridge | Python, sounddevice, NumPy, SoXR, websockets |
 | Tarayıcı eklentisi | Manifest V3, Web Audio API, WebRTC (planlanan; TypeScript önerilir) |
-| Masaüstü | React + Tauri (planlanan) |
+| Web arayüzü | React, TypeScript, Vite |
 
 ### Depo yapısı
 
@@ -86,8 +87,7 @@ LocalSpeak/                       # Depo/klasör adı farklı olabilir; ürün: 
 │   ├── src/                     # devices, microphone, speaker, websocket_client
 │   └── requirements.txt
 ├── browser_extension/           # Furkan'ın geliştireceği yeni bileşen
-├── frontend/                    # Planlanan React arayüzü
-├── desktop/                     # Planlanan Tauri uygulaması
+├── frontend/                    # React web arayüzü
 ├── data/                        # Yerel DB, ağırlıklar ve raporlar
 ├── docker-compose.yml
 ├── .env                         # Yerel, Git'e eklenmez
@@ -563,6 +563,14 @@ Invoke-RestMethod -Method POST 'http://localhost:8000/api/models/preload?force=f
 
 Model durumu `ready` olmadan toplantı başlatma. Aktif toplantı sırasında zorla yeniden model yükleme yapma.
 
+### 7. Web arayüzünü başlat
+
+```powershell
+docker compose up -d --build frontend
+```
+
+Web arayüzünü tarayıcıda `http://127.0.0.1:5173` adresinden aç.
+
 ## İlk canlı demo
 
 ### Oturum başlat
@@ -665,7 +673,7 @@ Pull request aç; değişiklik özeti, test edilen tarayıcı/platform, bilinen 
 - Localhost tek başına yetkilendirme değildir. Tarayıcı entegrasyonu dağıtılmadan önce oturum token'ı, Origin/izin doğrulaması ve CORS/WS güvenliği eklenmeli; wildcard CORS veya tarayıcı güvenliğini kapatmak çözüm değildir.
 - Backend mevcut prototipte tek aktif oturum ve tek worker varsayar; eşzamanlı üretim ölçeklendirmesi doğrulanmamıştır.
 - Gerçek mikrofon denemesinde üç segmentin pipeline süresi 1.19–1.33 sn ölçüldü; bu uçtan uca toplantı gecikmesi değildir. VAD, aktarım ve oynatma eklenir.
-- Hot-plug, uzun süreli kuyruk yönetimi, eklenti ve gerçek toplantı uyumluluğu, rapor/agent ve masaüstü paketleme henüz tamamlanmadı.
+- Hot-plug, uzun süreli kuyruk yönetimi, eklenti ve gerçek toplantı uyumluluğu ile rapor/agent geliştirme aşamasında.
 - Proje ve üçüncü taraf lisanslarını yayımdan önce doğrula; lisans dosyası yoksa açık kaynak dağıtımı için ekipçe belirle.
 
 ## Teknik kaynaklar
