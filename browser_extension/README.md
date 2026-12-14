@@ -23,6 +23,7 @@ Gelen ses izni alınamazsa Meet sekmesindeyken tarayıcıdaki Meetlate simgesind
 - Giden WAV, Meet'in mikrofon göndericisine takılan sentetik WebRTC izine gider. Başlatma sırasında eski mikrofon bağlantısı ancak iki yön hazır olduğunda değiştirilir.
 - Gelen hat, kullanıcının başlattığı Meet sekmesinin yalnızca sesini `tabCapture` ile alır. Chrome sekmenin orijinal yerel sesini keser. Eklentinin ayrı ses sayfası yalnızca Türkçe çeviriyi varsayılan ses çıkışına verir; bu ses yakalanan Meet sekmesine geri bağlanmaz. Ters dil yönünde yerel oynatma buna göre İngilizce olur.
 - İki hat aynı oturumun ayrı WebSocket'lerini ve mevcut 16 kHz mono PCM16 sözleşmesini kullanır. Kayıt varsayılan olarak kapalıdır. Açıldığında yalnızca orijinal ve çevrilmiş metin yerel veritabanına yazılır. Eklenti kendi açtığı oturumu kapatır; mevcut uyumlu bir oturuma bağlandıysa yalnızca kendi bağlantılarını kapatır.
+- Her yönde oynatıcıda en fazla üç ses ve bekleme sırasında beş ses tutulur. Oynatıcıda yer açılınca en eski bekleyen ses sıraya girer. Sekiz parça birden doluysa sonraki parça atlanır ve panel bunu gösterir. Oturum açık kalır.
 
 ## Doğrulama
 

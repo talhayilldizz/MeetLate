@@ -80,13 +80,10 @@
     }
 
     enqueue(wav, onEnd, onFailure) {
-      if (this.closed) return;
-      if (this.queue.length >= 3) {
-        onFailure("Çeviri sesi kuyruğu doldu. Çeviri durduruldu.");
-        return;
-      }
+      if (this.closed || this.queue.length >= 3) return false;
       this.queue.push(wav);
       if (this.queue.length === 1) void this.playNext(onEnd, onFailure);
+      return true;
     }
 
     async playNext(onEnd, onFailure) {

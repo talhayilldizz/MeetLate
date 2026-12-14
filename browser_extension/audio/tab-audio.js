@@ -62,7 +62,8 @@
         if (event.type === "wav") {
           const wav = decode(event.audio, maxWavBytes);
           if (!isWav(wav)) throw new Error("Gelen çeviri sesi geçersiz.");
-          run.route.enqueue(wav, () => port.postMessage({ type: "played" }), (message) => fail(run, message));
+          const queued = run.route.enqueue(wav, () => port.postMessage({ type: "played" }), (message) => fail(run, message));
+          if (!queued) port.postMessage({ type: "playback_dropped" });
         }
       } catch (error) {
         fail(run, error.message);

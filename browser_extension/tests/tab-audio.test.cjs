@@ -42,7 +42,10 @@ test("tab capture requests audio only and plays only returned translation in the
       }
       start() { calls.push("start"); }
       acknowledgeFrame() { calls.push("credit"); }
-      enqueue(wav, ended) { assert.equal(wav, "translation"); calls.push("play-translation"); ended(); }
+      enqueue(wav, ended) {
+        if (wav === "overflow") return false;
+        assert.equal(wav, "translation"); calls.push("play-translation"); ended(); return true;
+      }
       close() { calls.push("close-route"); }
     },
   };
@@ -57,7 +60,8 @@ test("tab capture requests audio only and plays only returned translation in the
   onFrame(new ArrayBuffer(1024));
   onMessage({ type: "ack" });
   onMessage({ type: "wav", audio: "translation" });
+  onMessage({ type: "wav", audio: "overflow" });
   onDisconnect();
-  assert.deepEqual(calls.slice(3), ["start", "pcm", "credit", "play-translation", "played",
+  assert.deepEqual(calls.slice(3), ["start", "pcm", "credit", "play-translation", "played", "playback_dropped",
     "disconnect", "close-route", "stop-track"]);
 });

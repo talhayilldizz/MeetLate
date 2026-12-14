@@ -47,17 +47,28 @@
       frame ? [frame] : []);
   }
 
-  function isMicrophone(track) {
+  function isPhysicalMicrophone(track) {
     if (track?.kind !== "audio" || track.readyState !== "live") return false;
     const { deviceId, groupId } = track.getSettings();
-    return Boolean(deviceId && groupId);
+    return Boolean(deviceId && (groupId || active?.inputDeviceIds?.has(deviceId)));
+  }
+
+  function microphoneSources(track) {
+    if (track?.kind !== "audio" || track.readyState !== "live") return [];
+    if (active?.fallbackTrack === track && active.fallbackSource.readyState === "live") return [active.fallbackSource];
+    if (isPhysicalMicrophone(track)) return [track];
+    return globalThis.MeetlateMicrophoneSources?.(track, isPhysicalMicrophone) ?? [];
+  }
+
+  function isMicrophone(track) {
+    return microphoneSources(track).length > 0;
   }
 
   function isSending(transceiver) {
     return ["sendonly", "sendrecv"].includes(transceiver.currentDirection);
   }
 
-  function microphoneSenders() {
+  function sendingAudioTracks() {
     const candidates = [];
     for (const peer of peers) {
       if (peer.connectionState === "closed") peers.delete(peer);
@@ -65,26 +76,58 @@
       for (const transceiver of peer.getTransceivers()) {
         const { sender } = transceiver;
         const track = sender.track;
-        if (isSending(transceiver) && track !== active?.route.track && isMicrophone(track)) {
-          candidates.push({ peer, transceiver, sender, original: track });
-        }
+        if (!isSending(transceiver) || track?.kind !== "audio" || track.readyState !== "live" ||
+            track === active?.route.track) continue;
+        candidates.push({ peer, transceiver, sender, original: track });
       }
     }
     return candidates;
   }
 
+  function microphoneSenders() {
+    return sendingAudioTracks().filter(({ original }) => isMicrophone(original));
+  }
+
+  async function verifySingleSender(run) {
+    const [candidate, extra] = sendingAudioTracks();
+    const source = globalThis.MeetlateActiveMicrophone?.();
+    if (!candidate || extra || !source || globalThis.MeetlateIsSharingDisplay?.() ||
+        !candidate.original.enabled || candidate.original.muted || !candidate.sender.getStats) return;
+    const stats = await candidate.sender.getStats().catch(() => null);
+    if (!stats || active !== run || candidate.sender.track !== candidate.original ||
+        globalThis.MeetlateActiveMicrophone?.() !== source || globalThis.MeetlateIsSharingDisplay?.()) return;
+    const matches = [...stats.values()].some((item) => item.type === "outbound-rtp" && item.kind === "audio" &&
+      item.active === true && stats.get(item.mediaSourceId)?.trackIdentifier === candidate.original.id);
+    if (!matches) return;
+    run.fallbackTrack = candidate.original;
+    run.fallbackSource = source;
+    return candidate;
+  }
+
   async function findMicrophone(run) {
+    void navigator.mediaDevices?.enumerateDevices?.().then((devices) => {
+      run.inputDeviceIds = new Set(devices.filter(({ kind }) => kind === "audioinput").map(({ deviceId }) => deviceId));
+    }).catch(() => {});
     // Meet may create or negotiate its audio sender after the panel has opened.
-    for (let attempt = 0; active === run && attempt < 20; attempt++) {
+    for (let attempt = 0; active === run && attempt < 80; attempt++) {
       const candidates = microphoneSenders();
       if (candidates.length === 1) return candidates[0];
       if (candidates.length > 1) {
         throw new Error("Birden fazla mikrofon izi bulundu. Tek mikrofonla tekrar dene.");
       }
+      if (attempt >= 5 && attempt % 5 === 0) {
+        const verified = await verifySingleSender(run);
+        if (verified) return verified;
+      }
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
     if (active === run) {
-      throw new Error("Mikrofon izi henüz hazır değil. Görüşmeye katıldığını ve mikrofonun açık olduğunu kontrol edip tekrar dene.");
+      const connected = [...peers].some((peer) => peer.connectionState === "connected");
+      if (!connected) throw new Error("Meet henüz ses bağlantısı kurmadı. Karşı taraf görüşmeye katılınca tekrar dene.");
+      const senders = sendingAudioTracks();
+      if (!senders.length) throw new Error("Meet bağlantısı açık, fakat etkin giden ses izi yok.");
+      const withDevice = senders.filter(({ original }) => Boolean(original.getSettings().deviceId)).length;
+      throw new Error(`Giden ses izi var, mikrofon kaynağı doğrulanamadı. Ses izi: ${senders.length}, cihaz kimliği olan: ${withDevice}.`);
     }
   }
 
@@ -94,6 +137,7 @@
     clearInterval(run.monitor);
     clearTimeout(run.startTimeout);
     run.listeners?.abort();
+    run.microphoneListeners?.abort();
     run.route.close();
     if (!run.stopped) sendMedia(run, "ended");
     run.stopped = true;
@@ -105,14 +149,62 @@
     report("silent", detail);
   }
 
+  function sameMicrophone(left, right) {
+    if (left === right) return true;
+    const { deviceId } = left.getSettings();
+    return Boolean(deviceId && deviceId === right.getSettings().deviceId);
+  }
+
+  function watchMicrophone(run) {
+    run.microphoneListeners?.abort();
+    run.microphoneListeners = new AbortController();
+    const options = { signal: run.microphoneListeners.signal };
+    for (const track of new Set([run.original, ...microphoneSources(run.original)])) {
+      track.addEventListener("mute", run.checkPlayback, options);
+      track.addEventListener("ended", run.checkPlayback, options);
+    }
+  }
+
+  function keepTranslationTrack(run, track) {
+    if (!run.switched || run.stopped || status !== "live" || run.sender.track !== run.route.track ||
+        !run.route.track.enabled || !track || track.readyState !== "live" || !track.enabled || track.muted) return false;
+    if (track === run.route.track) return true;
+
+    const previous = microphoneSources(run.original);
+    const next = microphoneSources(track);
+    const sameSources = previous.length === 1 && next.length === 1 && sameMicrophone(previous[0], next[0]);
+    const sameFallback = run.fallbackSource && (!next.length || sameSources) && !globalThis.MeetlateIsSharingDisplay?.() &&
+      globalThis.MeetlateActiveMicrophone?.() === run.fallbackSource && sameMicrophone(run.original, track);
+    if (!sameSources && !sameFallback) return false;
+    if (next.some((source) => !source.enabled || source.muted)) return false;
+
+    try {
+      run.route.setInputTracks([sameFallback ? run.fallbackSource : track]);
+    } catch {
+      return false;
+    }
+    if (sameFallback) run.fallbackTrack = track;
+    else if (run.fallbackSource) {
+      run.fallbackTrack = undefined;
+      run.fallbackSource = undefined;
+    }
+    run.original = track;
+    run.restoreTrack = track;
+    watchMicrophone(run);
+    return true;
+  }
+
   RTCRtpSender.prototype.replaceTrack = function (track) {
     const run = active;
     if (run?.sender === this && (run.replacing || run.switched) &&
         (track == null || track.kind === "audio")) {
+      if (keepTranslationTrack(run, track)) return Promise.resolve();
       // Remember Meet's latest choice, but let only an explicit user action
       // attach a microphone after live translation has taken over the sender.
       run.restoreTrack = track === run.route.track ? null : track;
-      stop("Meet ses izini değiştirdi. Devam etmek için toplantı mikrofonuna dön.");
+      stop(track == null
+        ? "Meet mikrofon bağlantısını kesti. Devam etmek için toplantı mikrofonuna dön."
+        : "Meet farklı bir ses izi seçti. Devam etmek için toplantı mikrofonuna dön.");
       run.detach = nativeReplace.call(this, null);
       return run.detach;
     }
@@ -120,9 +212,13 @@
   };
 
   function canPlay(run) {
+    const sources = microphoneSources(run.original);
+    if (run.fallbackSource && (globalThis.MeetlateIsSharingDisplay?.() ||
+        sendingAudioTracks().some(({ sender }) => sender !== run.sender))) return false;
     return run.peer.connectionState === "connected" &&
       isSending(run.transceiver) &&
       run.original.readyState === "live" && run.original.enabled && !run.original.muted &&
+      sources.length > 0 && sources.every((track) => track.enabled && !track.muted) &&
       run.sender.track === (run.switched ? run.route.track : run.original);
   }
 
@@ -147,7 +243,7 @@
       if (!run.original.enabled || run.original.muted) {
         throw new Error("Meet’te mikrofonu açıp tekrar dene.");
       }
-      await run.route.prepare(workletUrl, run.original, (frame) => {
+      await run.route.prepare(workletUrl, run.fallbackSource ?? run.original, (frame) => {
         if (active === run && status === "live" && frame instanceof ArrayBuffer &&
             frame.byteLength === frameBytes) sendMedia(run, "pcm", frame);
       }, (detail) => {
@@ -187,7 +283,7 @@
       }
       run.route.start();
       report("live");
-      const checkPlayback = () => {
+      run.checkPlayback = () => {
         if (!run.route.track.enabled && run.original.enabled) run.restoreTrack = null;
         if (!canPlay(run) || !run.route.track.enabled || run.route.context.state !== "running" ||
             microphoneSenders().length) {
@@ -196,11 +292,10 @@
       };
       run.listeners = new AbortController();
       const options = { signal: run.listeners.signal };
-      run.original.addEventListener("mute", checkPlayback, options);
-      run.original.addEventListener("ended", checkPlayback, options);
-      run.peer.addEventListener("connectionstatechange", checkPlayback, options);
-      run.route.context.addEventListener("statechange", checkPlayback, options);
-      run.monitor = setInterval(checkPlayback, 25);
+      watchMicrophone(run);
+      run.peer.addEventListener("connectionstatechange", run.checkPlayback, options);
+      run.route.context.addEventListener("statechange", run.checkPlayback, options);
+      run.monitor = setInterval(run.checkPlayback, 25);
     } catch {
       run.replacing = false;
       if (active === run) stop("Google Meet giden ses izini değiştiremedi.");
@@ -265,7 +360,7 @@
     if (message.type === "wav" && message.wav instanceof ArrayBuffer &&
         message.wav.byteLength >= 44 && message.wav.byteLength <= maxWavBytes) {
       const fail = (detail) => { if (active === run && !run.stopped) stop(detail); };
-      run.route.enqueue(message.wav, () => sendMedia(run, "played"), fail);
+      if (!run.route.enqueue(message.wav, () => sendMedia(run, "played"), fail)) sendMedia(run, "playback_dropped");
     }
   });
   window.addEventListener("pagehide", () => stop("Sekme kapandı."));

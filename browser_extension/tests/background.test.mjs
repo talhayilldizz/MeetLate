@@ -195,9 +195,31 @@ test("honors transcript preferences and only stops owned sessions", async () => 
   const wav = new Uint8Array(44);
   wav.set(new TextEncoder().encode("RIFF"));
   wav.set(new TextEncoder().encode("WAVE"), 8);
-  inSocket.receive({ type: "translation_completed", session_id: 22, direction: "incoming", audio_size: 44, audio_format: "wav" });
-  inSocket.dispatchEvent(new MessageEvent("message", { data: wav.buffer }));
-  assert.equal(capturePort.messages.at(-1).type, "wav");
+  function sendWav(stream, direction, part) {
+    wav[43] = part;
+    stream.receive({ type: "translation_completed", session_id: 22, direction, audio_size: 44, audio_format: "wav" });
+    stream.dispatchEvent(new MessageEvent("message", { data: wav.slice().buffer }));
+  }
+  for (const [stream, direction, panel, player] of [
+    [inSocket, "incoming", incoming, capturePort],
+    [outSocket, "outgoing", outgoing, outgoing],
+  ]) {
+    const deliveredParts = () => player.messages.filter(({ type }) => type === "wav")
+      .map(({ audio }) => atob(audio).charCodeAt(43));
+    for (let part = 1; part <= 8; part++) sendWav(stream, direction, part);
+    assert.deepEqual(deliveredParts(), [1, 2, 3]);
+    assert.ok(!panel.messages.some(({ type }) => type === "playback_queue_full"));
+    sendWav(stream, direction, 9);
+    assert.equal(panel.messages.at(-1).type, "playback_queue_full");
+    assert.equal(stream.readyState, WebSocket.OPEN);
+    player.onMessage.emit({ type: "played" });
+    assert.deepEqual(deliveredParts(), [1, 2, 3, 4]);
+    sendWav(stream, direction, 10);
+    player.onMessage.emit({ type: "playback_dropped" });
+    assert.equal(panel.messages.filter(({ type }) => type === "playback_queue_full").length, 2);
+    for (let count = 0; count < 5; count++) player.onMessage.emit({ type: "played" });
+    assert.deepEqual(deliveredParts(), [1, 2, 3, 4, 5, 6, 7, 8, 10]);
+  }
   assert.ok(!incoming.messages.some(({ type }) => type === "wav"));
   incoming.onMessage.emit({ type: "stop", drain: true });
   assert.equal(inSocket.sent.at(-1), "stop");

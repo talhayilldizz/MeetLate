@@ -76,6 +76,10 @@ test("the panel starts and stops both directions with one button", () => {
   assert.equal(messages.at(-1).type, "start");
   tell({ channel: "meetlate:status", status: "live", detail: "" });
   assert.equal(action.textContent, "Çeviriyi durdur");
+  incoming.onMessage.emit({ type: "playback_queue_full" });
+  incoming.onMessage.emit({ type: "playback_queue_full" });
+  assert.ok(body.find((node) => /Atlanan çeviri: 2/.test(node.textContent)));
+  assert.equal(action.textContent, "Çeviriyi durdur");
   action.click();
   assert.equal(incoming.sent.at(-1).type, "stop");
   assert.equal(outgoing.sent.at(-1).type, "stop");

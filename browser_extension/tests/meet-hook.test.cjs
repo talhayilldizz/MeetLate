@@ -7,7 +7,7 @@ const { runInNewContext } = require("node:vm");
 
 const hook = readFileSync(resolve(__dirname, "../meet-hook.js"), "utf8");
 
-function fixture() {
+function fixture(microphoneSources, tabMedia = {}) {
   class Track extends EventTarget {
     constructor(deviceId) {
       super();
@@ -33,6 +33,7 @@ function fixture() {
     track = new Track("synthetic-device");
     context = Object.assign(new EventTarget(), { resume: async () => {}, state: "running" });
     async prepare() {}
+    setInputTracks(tracks) { currentInputs = tracks; }
     start() { this.track.enabled = true; }
     close() {
       this.track.enabled = false;
@@ -40,8 +41,16 @@ function fixture() {
     }
   }
 
+  let currentInputs;
+
   const location = { origin: "https://meet.google.com", pathname: "/abc-defg-hij" };
-  const navigator = { userActivation: { isActive: true } };
+  const navigator = {
+    userActivation: { isActive: true },
+    mediaDevices: { enumerateDevices: async () => [
+      { kind: "audioinput", deviceId: "device" },
+      { kind: "audiooutput", deviceId: "speaker" },
+    ] },
+  };
   const messages = [];
   const handlers = new Map();
   const runId = "c56503f9-15cf-45ac-8b9c-b9d2d863a7a8";
@@ -60,7 +69,8 @@ function fixture() {
     });
   }
   const context = {
-    MeetlateLiveAudio: LiveAudio, RTCRtpSender: Sender, window, location, navigator,
+    MeetlateLiveAudio: LiveAudio, MeetlateMicrophoneSources: microphoneSources, RTCRtpSender: Sender, window, location, navigator,
+    ...tabMedia,
     AbortController, DOMException, setInterval, clearInterval, setTimeout, clearTimeout,
   };
   runInNewContext(hook, context);
@@ -76,6 +86,7 @@ function fixture() {
   }
   return {
     ...connect(), connect, Track, navigator, location,
+    inputTracks: () => currentInputs,
     remoteAudioTracks: () => context.MeetlateRemoteAudioReceivers().map(({ track }) => track),
     status: () => messages.at(-1)?.status,
     async command(type, source = window, origin = location.origin) {
@@ -103,6 +114,43 @@ test("replaces one mic, stops silently, restores only on an activated command", 
   await meet.command("restore");
   assert.equal(meet.sender.track, meet.original);
   assert.equal(meet.status(), "idle");
+});
+
+test("uses a single active RTP sender and stops if screen sharing begins", async () => {
+  let microphone;
+  let sharing = false;
+  const meet = fixture(undefined, {
+    MeetlateActiveMicrophone: () => microphone,
+    MeetlateIsSharingDisplay: () => sharing,
+  });
+  microphone = meet.original;
+  const processed = new meet.Track("unknown-device");
+  processed.getSettings = () => ({ deviceId: "unknown-device" });
+  processed.id = "processed";
+  meet.sender.track = processed;
+  let active = false;
+  meet.sender.getStats = async () => new Map([
+    ["source", { trackIdentifier: processed.id }],
+    ["outbound", { type: "outbound-rtp", kind: "audio", active, mediaSourceId: "source" }],
+  ]);
+  await meet.command("prepare");
+  await delay(560);
+  assert.equal(meet.status(), "starting");
+  assert.equal(meet.sender.track, processed);
+  active = true;
+  await delay(550);
+  assert.equal(meet.status(), "live");
+  const synthetic = meet.sender.track;
+  assert.notEqual(synthetic, processed);
+  const refreshed = new meet.Track("unknown-device");
+  refreshed.getSettings = () => ({ deviceId: "unknown-device" });
+  await meet.sender.replaceTrack(refreshed);
+  assert.equal(meet.status(), "live");
+  assert.equal(meet.sender.track, synthetic);
+  assert.equal(meet.inputTracks()[0], microphone);
+  sharing = true;
+  await delay(55);
+  assert.equal(meet.status(), "silent");
 });
 
 test("mute and connection loss both cut the synthetic track", async () => {
@@ -150,6 +198,28 @@ test("device changes stay silent until the user selects the new microphone", asy
   await meet.command("stop");
 });
 
+test("refreshing the same microphone keeps translation on the existing sender", async () => {
+  const meet = fixture();
+  await meet.command("prepare");
+  const synthetic = meet.sender.track;
+  await meet.sender.replaceTrack(synthetic);
+  assert.equal(meet.status(), "live");
+
+  const replacement = new meet.Track("device");
+  await meet.sender.replaceTrack(replacement);
+  assert.equal(meet.status(), "live");
+  assert.equal(meet.sender.track, synthetic);
+  assert.equal(meet.inputTracks()[0], replacement);
+
+  meet.original.readyState = "ended";
+  meet.original.dispatchEvent(new Event("ended"));
+  assert.equal(meet.status(), "live");
+  replacement.muted = true;
+  replacement.dispatchEvent(new Event("mute"));
+  assert.equal(meet.status(), "silent");
+  assert.equal(synthetic.readyState, "ended");
+});
+
 test("returning after Meet detaches a muted microphone leaves the sender muted", async () => {
   const meet = fixture();
   await meet.command("prepare");
@@ -188,6 +258,42 @@ test("waits briefly for a negotiating microphone instead of requiring a reload",
   await delay(150);
   assert.equal(meet.status(), "live");
   await meet.command("stop");
+});
+
+test("recognizes a listed microphone without a group ID and ignores an output track", async () => {
+  const meet = fixture();
+  meet.original.getSettings = () => ({ deviceId: "device" });
+  const speaker = new meet.Track("speaker");
+  speaker.getSettings = () => ({ deviceId: "speaker" });
+  const other = meet.connect();
+  other.sender.track = speaker;
+  await meet.command("prepare");
+  await delay(150);
+  assert.equal(meet.status(), "live");
+  assert.notEqual(meet.sender.track, meet.original);
+  assert.equal(other.sender.track, speaker);
+  await meet.command("stop");
+  await meet.command("restore");
+  assert.equal(meet.sender.track, meet.original);
+});
+
+test("switches a verified processed microphone and stops when its physical source mutes", async () => {
+  let microphone;
+  let processed;
+  const meet = fixture((track, isPhysical) => track === processed && isPhysical(microphone) ? [microphone] : []);
+  microphone = meet.original;
+  processed = new meet.Track(undefined);
+  meet.sender.track = processed;
+  await meet.command("prepare");
+  assert.equal(meet.status(), "live");
+  const synthetic = meet.sender.track;
+  assert.notEqual(synthetic, processed);
+  microphone.muted = true;
+  microphone.dispatchEvent(new Event("mute"));
+  assert.equal(meet.status(), "silent");
+  assert.equal(synthetic.readyState, "ended");
+  await meet.command("restore");
+  assert.equal(meet.sender.track, processed);
 });
 
 test("collects only live negotiated receiver audio, even when a track appears twice", () => {

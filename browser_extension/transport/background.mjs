@@ -3,6 +3,8 @@ import { StreamProtocol } from "./stream-protocol.mjs";
 const { frameBytes, encode, decode } = globalThis.MeetlateAudioPayload;
 const backend = "http://127.0.0.1:8000";
 const meetRoom = /^https:\/\/meet\.google\.com\/[a-z]{3}-[a-z]{4}-[a-z]{3}\/?(?:[?#]|$)/;
+const playerCapacity = 3;
+const waitingAudioCapacity = 5;
 let activeMeeting;
 let openingAudioDocument;
 
@@ -79,6 +81,7 @@ function finish(run, message = "Canlı çeviri durduruldu.") {
   if (run.phase === "closed") return;
   run.phase = "closed";
   run.endMessage = message;
+  run.waitingWav.length = 0;
   clearTimeout(run.deadline);
   clearInterval(run.watchdog);
   run.socket?.close();
@@ -96,6 +99,7 @@ function drain(run) {
     return;
   }
   run.phase = "draining";
+  run.waitingWav.length = 0;
   clearInterval(run.watchdog);
   run.capturePort?.disconnect();
   run.socket.send("stop");
@@ -130,13 +134,13 @@ function relayBackend(run, data) {
         break;
       case "wav":
         if (run.phase !== "ready") break;
-        if (run.pendingWav >= 3) {
-          finish(run, "Çeviri sesi kuyruğu doldu. Çeviri durduruldu.");
-          break;
+        if (run.pendingWav < playerCapacity) {
+          deliverWav(run, event.buffer);
+        } else if (run.waitingWav.length < waitingAudioCapacity) {
+          run.waitingWav.push(event.buffer);
+        } else {
+          send(run, { type: "playback_queue_full" });
         }
-        run.pendingWav++;
-        if (run.capturePort) run.capturePort.postMessage({ type: "wav", audio: encode(event.buffer) });
-        else send(run, { type: "wav", audio: encode(event.buffer) });
         break;
       case "error":
         finish(run, "Yerel backend ses akışını reddetti.");
@@ -148,6 +152,21 @@ function relayBackend(run, data) {
   } catch (error) {
     finish(run, error instanceof SyntaxError ? "Backend geçersiz JSON gönderdi." : error.message);
   }
+}
+
+function deliverWav(run, buffer) {
+  const message = { type: "wav", audio: encode(buffer) };
+  run.pendingWav++;
+  if (run.capturePort) run.capturePort.postMessage(message);
+  else send(run, message);
+}
+
+function acknowledgePlayback(run, type) {
+  if ((type !== "played" && type !== "playback_dropped") || !run.pendingWav) return;
+  run.pendingWav--;
+  if (run.phase !== "ready") return;
+  if (type === "playback_dropped") send(run, { type: "playback_queue_full" });
+  if (run.waitingWav.length) deliverWav(run, run.waitingWav.shift());
 }
 
 function openSocket(run) {
@@ -274,7 +293,7 @@ function connectTabAudio(port) {
     if (run.phase === "closed") return;
     try {
       if (message?.type === "pcm") acceptFrame(run, message.audio);
-      if (message?.type === "played" && run.pendingWav > 0) run.pendingWav--;
+      acknowledgePlayback(run, message?.type);
       if (message?.type === "error") finish(run, "Meet sekmesinden gelen ses durdu. Çeviriyi yeniden başlat.");
     } catch {
       finish(run, "Yerel ses bağlantısı kesildi. Çeviriyi yeniden başlat.");
@@ -311,14 +330,14 @@ chrome.runtime.onConnect.addListener((port) => {
       const meeting = activeMeeting ??= {
         tabId, documentId: sender.documentId, room, source, saveTranscript, runs: new Map(),
       };
-      run = { port, direction, meeting, connected: true, starting: true, phase: "starting", pendingWav: 0 };
+      run = { port, direction, meeting, connected: true, starting: true, phase: "starting", pendingWav: 0, waitingWav: [] };
       meeting.runs.set(direction, run);
       meeting.opening ??= openSession(meeting);
       void start(run);
     }
     if (!run || run.phase === "closed") return;
     if (direction === "outgoing" && message?.type === "pcm") acceptFrame(run, message.audio);
-    if (direction === "outgoing" && message?.type === "played" && run.pendingWav > 0) run.pendingWav--;
+    if (direction === "outgoing") acknowledgePlayback(run, message?.type);
     if (message?.type === "stop") {
       if (message.drain === true) drain(run);
       else finish(run);

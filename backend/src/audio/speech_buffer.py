@@ -31,10 +31,10 @@ class SpeechBuffer:
     FRAME_MS = 32
     SPEECH_THRESHOLD = 0.5
     SILENCE_THRESHOLD = 0.35
-    MIN_SILENCE_MS = 500
+    MIN_SILENCE_MS = 700
     MIN_SPEECH_MS = 250
     MAX_SPEECH_MS = 10000
-    PADDING_MS = 200
+    PADDING_MS = 300
 
     def __init__(self):
         self._vad = SileroEngine()

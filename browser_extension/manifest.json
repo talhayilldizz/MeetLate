@@ -34,7 +34,7 @@
   "content_scripts": [
     {
       "matches": ["https://meet.google.com/*"],
-      "js": ["audio/live-audio.js", "meet-hook.js"],
+      "js": ["audio/live-audio.js", "audio/mic-origin.js", "meet-hook.js"],
       "run_at": "document_start",
       "world": "MAIN"
     },

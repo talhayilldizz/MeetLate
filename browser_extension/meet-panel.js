@@ -140,6 +140,12 @@
           notice = "Yerel çeviri kuyruğu dolduğu için bir bölüm atlandı.";
           render();
         }
+        if (message.type === "playback_queue_full") {
+          const label = direction === "incoming" ? "Gelen" : "Giden";
+          const dropped = ++current.droppedAudio[direction];
+          notice = `${label} ses kuyruğu doldu. Atlanan çeviri: ${dropped}. Çeviri devam ediyor.`;
+          render();
+        }
       });
       port.postMessage({ type: "start", source: current.source, saveTranscript: current.saveTranscript });
     }
@@ -156,7 +162,7 @@
       }
       if (outgoingState !== "idle") return;
       const current = run = { id: crypto.randomUUID(), source: languages.value, saveTranscript,
-        ports: new Map(), ready: new Set() };
+        ports: new Map(), ready: new Set(), droppedAudio: { incoming: 0, outgoing: 0 } };
       notice = "İki ses yönü hazırlanıyor…";
       current.timeout = setTimeout(() => stop(current, "Meet ses bağlantısı zamanında yanıt vermedi."), 36000);
       const roomPath = location.pathname;
@@ -215,7 +221,7 @@
       if (data.type === "pcm" && data.frame instanceof ArrayBuffer && data.frame.byteLength === frameBytes) {
         port.postMessage({ type: "pcm", audio: encode(data.frame) });
       }
-      if (data.type === "played") port.postMessage({ type: "played" });
+      if (data.type === "played" || data.type === "playback_dropped") port.postMessage({ type: data.type });
     });
 
     window.addEventListener("pagehide", () => {
