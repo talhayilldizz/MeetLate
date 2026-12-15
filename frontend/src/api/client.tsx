@@ -41,3 +41,24 @@ export async function apiPatch<T>(
     )
   }
 }
+
+export async function apiPost<T>(endpoint: string, data?: object): Promise<T> {
+  const response = await fetch(`${API_BASE_URL}${endpoint}`, {
+    method: 'POST',
+    ...(data && {
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data),
+    }),
+  })
+
+  if (!response.ok) {
+    const error = await response.json().catch(() => null)
+    throw new Error(
+      typeof error?.detail === 'string'
+        ? error.detail
+        : `API request failed: ${response.status}`
+    )
+  }
+
+  return response.json()
+}

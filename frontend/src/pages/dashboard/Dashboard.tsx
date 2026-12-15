@@ -1,4 +1,5 @@
-import { useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import type { FormEvent } from 'react'
 import { Link } from 'react-router-dom'
 
 import {
@@ -22,7 +23,10 @@ import {
 import {
   getSessions,
   getActiveSession,
+  startSession,
+  stopSession,
 } from '../../api/session'
+import type { SessionStart } from '../../types/session'
 
 import {
   getLanguageName,
@@ -33,6 +37,7 @@ import {
 import './dashboard.css'
 
 export default function Dashboard() {
+  const queryClient = useQueryClient()
   const settings = useQuery({
     queryKey: ['settings'],
     queryFn: getSettings,
@@ -57,6 +62,12 @@ export default function Dashboard() {
     refetchInterval: 5000,
   })
 
+  const meetingAction = useMutation({
+    mutationFn: (action: SessionStart | number) =>
+      typeof action === 'number' ? stopSession(action) : startSession(action),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ['sessions'] }),
+  })
+
   const config = settings.isError
     ? undefined
     : settings.data
@@ -76,6 +87,24 @@ export default function Dashboard() {
     : models.isError
       ? 'Unavailable'
       : models.data?.status ?? 'Unknown'
+
+  function handleStart(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!config || !activeSession.isSuccess || currentMeeting ||
+        modelStatus !== 'ready' || meetingAction.isPending) return
+
+    const form = new FormData(event.currentTarget)
+    const title = String(form.get('title') ?? '').trim()
+    const source = form.get('language') === 'en' ? 'en' : 'tr'
+    const saveTranscript = form.has('transcript')
+    meetingAction.mutate({
+      title: title || undefined,
+      source_language: source,
+      target_language: source === 'tr' ? 'en' : 'tr',
+      save_transcript: saveTranscript ? 1 : 0,
+      generate_report: saveTranscript && config.auto_generate_report ? 1 : 0,
+    })
+  }
 
   const recentMeetings = [...(sessions.data ?? [])]
     .sort(
@@ -241,6 +270,18 @@ export default function Dashboard() {
               <p className="meeting-start-time">
                 Started {formatDate(currentMeeting.started_at)}
               </p>
+
+              <p>Open Meetlate in Google Meet and select “Çeviriyi başlat”.</p>
+              <button
+                type="button"
+                className="dashboard-meeting-button dashboard-meeting-button--end"
+                disabled={meetingAction.isPending}
+                onClick={() => meetingAction.mutate(currentMeeting.id)}
+              >
+                {meetingAction.isPending && typeof meetingAction.variables === 'number'
+                  ? 'Ending…'
+                  : 'End meeting'}
+              </button>
             </>
 
           ) : (
@@ -252,11 +293,42 @@ export default function Dashboard() {
                 <strong>No active meeting</strong>
               </div>
 
-              <p>
-                Start translation from the browser extension.
-              </p>
+              {config ? (
+                <form className="dashboard-meeting-form" onSubmit={handleStart}>
+                  <label>
+                    Meeting title (optional)
+                    <input name="title" maxLength={200} />
+                  </label>
+                  <label>
+                    Your language → participant language
+                    <select name="language" defaultValue={config.source_language === 'en' ? 'en' : 'tr'}>
+                      <option value="tr">Turkish → English</option>
+                      <option value="en">English → Turkish</option>
+                    </select>
+                  </label>
+                  <label className="dashboard-meeting-transcript">
+                    <input name="transcript" type="checkbox" defaultChecked={Boolean(config.save_transcript)} />
+                    Save transcript locally
+                  </label>
+                  <button
+                    className="dashboard-meeting-button"
+                    disabled={meetingAction.isPending || modelStatus !== 'ready'}
+                  >
+                    {meetingAction.isPending && typeof meetingAction.variables !== 'number'
+                      ? 'Starting…'
+                      : 'Start meeting'}
+                  </button>
+                  {modelStatus !== 'ready' && <p>AI models must be ready to start a meeting.</p>}
+                </form>
+              ) : (
+                <p>{settings.isPending ? 'Loading meeting settings…' : 'Could not load meeting settings.'}</p>
+              )}
             </>
 
+          )}
+
+          {meetingAction.isError && (
+            <p className="dashboard-meeting-error" role="alert">{meetingAction.error.message}</p>
           )}
 
         </div>

@@ -1,5 +1,5 @@
-import { apiGet } from './client'
-import type { Session } from '../types/session'
+import { apiGet, apiPost } from './client'
+import type { Session, SessionStart } from '../types/session'
 
 interface SessionListResponse {
   value: Session[]
@@ -28,4 +28,12 @@ export async function getActiveSession(): Promise<Session | null> {
   )
 
   return response === 'null' ? null : response
+}
+
+export function startSession(data: SessionStart) {
+  return apiPost<Session>('/sessions/start', data)
+}
+
+export function stopSession(id: number) {
+  return apiPost<Session>(`/sessions/${id}/stop`)
 }

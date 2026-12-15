@@ -35,32 +35,18 @@
 
     const controls = element("div");
     controls.id = "meetlate-controls";
-    const label = element("label", "", "Benim dilim → karşı tarafın dili");
-    label.htmlFor = "meetlate-language";
-    const languages = element("select");
-    languages.id = label.htmlFor;
-    for (const [value, name] of [["tr", "Türkçe → İngilizce"], ["en", "İngilizce → Türkçe"]]) {
-      const option = element("option", "", name);
-      option.value = value;
-      languages.append(option);
-    }
-    const transcriptOption = element("label", "ml-transcript-option");
-    const transcriptCheckbox = element("input");
-    transcriptCheckbox.type = "checkbox";
-    transcriptOption.append(transcriptCheckbox, "Konuşma dökümünü yerel olarak kaydet");
     const actions = element("div", "ml-panel-actions");
     const action = element("button", "ml-button ml-button--primary", "Çeviriyi başlat");
     action.type = "button";
     actions.append(action);
     const status = element("p", "ml-panel-status");
     status.setAttribute("role", "status");
-    controls.append(label, languages, transcriptOption, actions, status);
+    controls.append(actions, status);
     panel.append(header, controls);
     document.body.append(panel);
 
     let outgoingState = "connecting";
     let notice = "";
-    let saveTranscript = false;
     let run;
 
     function render() {
@@ -71,9 +57,6 @@
       action.classList.toggle("ml-button--primary", !run);
       action.classList.toggle("ml-button--stop", Boolean(run));
       action.disabled = run ? run.stopping : outgoingState !== "idle" && !restore;
-      languages.disabled = Boolean(run);
-      transcriptCheckbox.disabled = Boolean(run);
-      transcriptCheckbox.checked = saveTranscript;
       status.textContent = notice;
       status.hidden = !notice;
     }
@@ -83,7 +66,6 @@
       clearTimeout(current.timeout);
       clearInterval(current.roomMonitor);
       run = undefined;
-      saveTranscript = false;
       render();
     }
 
@@ -113,7 +95,6 @@
         if (run !== current) return;
         if (message.type === "halt" || message.type === "ended") {
           stop(current, message.message);
-          if (message.message.includes("kapatılamadı")) notice = message.message;
           if (message.type === "ended") removePort();
           render();
           return;
@@ -147,7 +128,7 @@
           render();
         }
       });
-      port.postMessage({ type: "start", source: current.source, saveTranscript: current.saveTranscript });
+      port.postMessage({ type: "start" });
     }
 
     action.addEventListener("click", (event) => {
@@ -161,7 +142,7 @@
         return;
       }
       if (outgoingState !== "idle") return;
-      const current = run = { id: crypto.randomUUID(), source: languages.value, saveTranscript,
+      const current = run = { id: crypto.randomUUID(),
         ports: new Map(), ready: new Set(), droppedAudio: { incoming: 0, outgoing: 0 } };
       notice = "İki ses yönü hazırlanıyor…";
       current.timeout = setTimeout(() => stop(current, "Meet ses bağlantısı zamanında yanıt vermedi."), 36000);
@@ -179,14 +160,6 @@
       render();
     });
 
-    transcriptCheckbox.addEventListener("click", (event) => {
-      if (!event.isTrusted) {
-        event.preventDefault();
-        return;
-      }
-      saveTranscript = transcriptCheckbox.checked;
-    });
-
     window.addEventListener("message", (event) => {
       const data = event.data;
       if (event.source !== window || event.origin !== location.origin) return;
@@ -196,7 +169,7 @@
         if (data.status === "live" && run?.ready.size === 2) {
           clearTimeout(run.timeout);
           notice = "İki yönlü çeviri açık.";
-        } else if (data.detail && !notice.includes("kapatılamadı") &&
+        } else if (data.detail &&
                    (data.detail !== "Canlı çeviri durduruldu." || !notice)) {
           notice = data.detail;
         }

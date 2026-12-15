@@ -9,6 +9,7 @@ function event() {
 }
 
 class Element {
+  constructor(tagName) { this.tagName = tagName; }
   children = [];
   listeners = new Map();
   classList = { toggle() {} };
@@ -41,7 +42,7 @@ test("the panel starts and stops both directions with one button", () => {
   window.top = window;
   runInNewContext(readFileSync(require.resolve("../meet-panel.js"), "utf8"), {
     window, location: { origin, pathname: "/abc-defg-hij" },
-    document: { body, createElement: () => new Element() }, MeetlateAudioPayload: {},
+    document: { body, createElement: (tag) => new Element(tag) }, MeetlateAudioPayload: {},
     setTimeout: () => 1, setInterval: () => 1, clearTimeout() {}, clearInterval() {},
     crypto: { randomUUID: () => runId },
     chrome: { runtime: {
@@ -59,19 +60,18 @@ test("the panel starts and stops both directions with one button", () => {
   runtimeMessage.handle({ type: "meetlate:open-panel" }, { id: "test", url: "chrome-extension://test/popup.html" },
     (opened) => assert.equal(opened, true));
   tell({ channel: "meetlate:status", status: "idle", detail: "" });
-  body.find((node) => node.id === "meetlate-language").value = "tr";
+  assert.equal(body.find((node) => ["select", "input"].includes(node.tagName)), undefined);
   const action = body.find((node) => node.textContent === "Çeviriyi başlat");
   action.click();
   const incoming = ports.get("meetlate:incoming");
-  assert.equal(incoming.sent[0].source, "tr");
-  assert.equal(incoming.sent[0].saveTranscript, false);
+  assert.deepEqual({ ...incoming.sent[0] }, { type: "start" });
   assert.equal(messages.at(-1).type, "prepare");
   incoming.onMessage.emit({ type: "ready" });
   assert.equal(messages.at(-1).type, "prepare");
 
   tell({ channel: "meetlate:media", type: "prepared", runId });
   const outgoing = ports.get("meetlate:outgoing");
-  assert.equal(outgoing.sent[0].source, "tr");
+  assert.deepEqual({ ...outgoing.sent[0] }, { type: "start" });
   outgoing.onMessage.emit({ type: "ready" });
   assert.equal(messages.at(-1).type, "start");
   tell({ channel: "meetlate:status", status: "live", detail: "" });

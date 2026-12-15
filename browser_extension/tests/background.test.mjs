@@ -7,11 +7,10 @@ function createEvent() {
   return { addListener(callback) { listener = callback; }, emit(value) { listener?.(value); } };
 }
 
-test("honors transcript preferences and only stops owned sessions", async () => {
+test("uses the active web meeting for both streams without creating or stopping it", async () => {
   const onConnect = createEvent();
   const requests = [];
-  let conflict = false;
-  let activeSaveTranscript = 0;
+  let activeSession = null;
   let socket;
   let capturePort;
   let captureDenied = false;
@@ -42,18 +41,10 @@ test("honors transcript preferences and only stops owned sessions", async () => 
     },
   };
   globalThis.fetch = async (url, options) => {
-    requests.push({ url, method: options.method, body: options.body });
-    if (url.endsWith("/models/status")) {
-      return Response.json({ status: "ready", configuration: { source_language: "tr", target_language: "en" } });
-    }
-    if (url.endsWith("/sessions/start")) {
-      const { save_transcript } = JSON.parse(options.body);
-      return Response.json({ id: 22, save_transcript }, { status: conflict ? 409 : 201 });
-    }
-    if (url.endsWith("/sessions/active")) {
-      return Response.json({ id: 27, status: "active", source_language: "tr", target_language: "en", save_transcript: activeSaveTranscript });
-    }
-    return Response.json({ status: "completed" });
+    requests.push({ url, method: options.method });
+    assert.equal(url, "http://127.0.0.1:8000/api/sessions/active");
+    assert.equal(options.method ?? "GET", "GET");
+    return Response.json(activeSession);
   };
   globalThis.WebSocket = class extends EventTarget {
     static OPEN = 1;
@@ -72,8 +63,7 @@ test("honors transcript preferences and only stops owned sessions", async () => 
   await import("../transport/background.mjs");
   const { encode } = globalThis.MeetlateAudioPayload;
 
-  function connect(preferences = {}) {
-    const { direction = "outgoing", ...settings } = preferences;
+  function connect(direction = "outgoing") {
     const port = {
       name: `meetlate:${direction}`,
       sender: { id: "test", frameId: 0, tab: { id: 2 }, url: "https://meet.google.com/abc-defg-hij" },
@@ -83,7 +73,7 @@ test("honors transcript preferences and only stops owned sessions", async () => 
       postMessage(message) { this.messages.push(message); },
     };
     onConnect.emit(port);
-    port.onMessage.emit({ type: "start", source: "tr", ...settings });
+    port.onMessage.emit({ type: "start" });
     return port;
   }
   function ready(id) {
@@ -96,70 +86,41 @@ test("honors transcript preferences and only stops owned sessions", async () => 
     port.onMessage.emit({ type: "pcm", audio: encode(new ArrayBuffer(1024)) });
   }
 
-  const owned = connect();
+  const missing = connect("incoming");
   await tick();
-  assert.deepEqual(JSON.parse(requests.find(({ url }) => url.endsWith("/sessions/start")).body), {
-    title: "Meetlate – Google Meet", source_language: "tr", target_language: "en",
-    save_transcript: 0, generate_report: 0,
-  });
-  assert.equal(socket.url, "ws://127.0.0.1:8000/api/streaming/22/outgoing");
-  frame(owned);
+  assert.equal(socket, undefined);
+  assert.equal(captureRequested, undefined);
+  assert.equal(missing.messages.at(-1).type, "ended");
+  assert.match(missing.messages.at(-1).message, /web arayüzünden bir toplantı başlat/);
+
+  activeSession = { id: 27, status: "active", source_language: "en", target_language: "tr", save_transcript: 1 };
+  const first = connect();
+  await tick();
+  assert.equal(socket.url, "ws://127.0.0.1:8000/api/streaming/27/outgoing");
+  frame(first);
   assert.deepEqual(socket.sent, []);
-  ready(22);
-  frame(owned);
+  ready(27);
+  frame(first);
   assert.equal(socket.sent[0].byteLength, 1024);
-  owned.onMessage.emit({ type: "stop", drain: true });
+  first.onMessage.emit({ type: "stop", drain: true });
   assert.equal(socket.sent[1], "stop");
-  frame(owned);
+  frame(first);
   assert.equal(socket.sent.length, 2);
   socket.receive({ type: "stream_end", reason: "client_stopped" });
-  await tick();
-  assert.equal(owned.messages.at(-1).type, "ended");
-  assert.ok(requests.some(({ url, method }) => url.endsWith("/sessions/22/stop") && method === "POST"));
+  assert.equal(first.messages.at(-1).type, "ended");
 
-  conflict = true;
-  const borrowed = connect();
+  const rejoined = connect();
   await tick();
   assert.equal(socket.url, "ws://127.0.0.1:8000/api/streaming/27/outgoing");
   ready(27);
   socket.bufferedAmount = 16 * 1024;
-  frame(borrowed);
-  await tick();
+  frame(rejoined);
   assert.equal(socket.readyState, 3);
-  assert.match(borrowed.messages.at(-1).message, /kuyruğu doldu/);
-  assert.ok(!requests.some(({ url }) => url.endsWith("/sessions/27/stop")));
+  assert.match(rejoined.messages.at(-1).message, /kuyruğu doldu/);
 
-  const previousSocket = socket;
-  const mismatched = connect({ saveTranscript: true });
-  await tick();
-  assert.equal(socket, previousSocket);
-  assert.equal(mismatched.messages.at(-1).type, "ended");
-  assert.match(mismatched.messages.at(-1).message, /kayıt ayarlarını kontrol et/);
-
-  activeSaveTranscript = 1;
-  const recordingBorrowed = connect({ saveTranscript: true });
-  await tick();
-  assert.notEqual(socket, previousSocket);
-  assert.equal(socket.url, "ws://127.0.0.1:8000/api/streaming/27/outgoing");
-  recordingBorrowed.onMessage.emit({ type: "stop" });
-  assert.ok(!requests.some(({ url }) => url.endsWith("/sessions/27/stop")));
-
-  conflict = false;
-  const recordingOwned = connect({ saveTranscript: true });
-  await tick();
-  const lastStart = requests.filter(({ url }) => url.endsWith("/sessions/start")).at(-1);
-  assert.deepEqual(JSON.parse(lastStart.body), {
-    title: "Meetlate – Google Meet", source_language: "tr", target_language: "en",
-    save_transcript: 1, generate_report: 0,
-  });
-  assert.equal(socket.url, "ws://127.0.0.1:8000/api/streaming/22/outgoing");
-  recordingOwned.onMessage.emit({ type: "stop" });
-  await tick();
-  assert.equal(recordingOwned.messages.at(-1).type, "ended");
-
-  // Both directions can start concurrently, even before the REST response arrives.
-  const startCount = requests.filter(({ url }) => url.endsWith("/sessions/start")).length;
-  const stopCount = requests.filter(({ url }) => url.endsWith("/sessions/22/stop")).length;
+  // Both directions use one active-session lookup for a new translation run.
+  activeSession = { id: 31, status: "active", source_language: "tr", target_language: "en", save_transcript: 0 };
+  const requestCount = requests.length;
   const sockets = [];
   const OriginalSocket = globalThis.WebSocket;
   globalThis.WebSocket = class extends OriginalSocket {
@@ -168,20 +129,20 @@ test("honors transcript preferences and only stops owned sessions", async () => 
       sockets.push(this);
     }
   };
-  const incoming = connect({ direction: "incoming" });
+  const incoming = connect("incoming");
   const outgoing = connect();
   await tick();
   assert.deepEqual(sockets.map(({ url }) => url).sort(), [
-    "ws://127.0.0.1:8000/api/streaming/22/incoming",
-    "ws://127.0.0.1:8000/api/streaming/22/outgoing",
+    "ws://127.0.0.1:8000/api/streaming/31/incoming",
+    "ws://127.0.0.1:8000/api/streaming/31/outgoing",
   ]);
   assert.deepEqual(captureRequested, { targetTabId: 2 });
-  assert.equal(requests.filter(({ url }) => url.endsWith("/sessions/start")).length, startCount + 1);
+  assert.equal(requests.length, requestCount + 1);
   const inSocket = sockets.find(({ url }) => url.endsWith("/incoming"));
   const outSocket = sockets.find(({ url }) => url.endsWith("/outgoing"));
   for (const [stream, direction] of [[inSocket, "incoming"], [outSocket, "outgoing"]]) {
     stream.receive({
-      type: "stream_ready", session_id: 22, direction,
+      type: "stream_ready", session_id: 31, direction,
       sample_rate: 16000, channels: 1, frame_bytes: 1024,
     });
   }
@@ -197,7 +158,7 @@ test("honors transcript preferences and only stops owned sessions", async () => 
   wav.set(new TextEncoder().encode("WAVE"), 8);
   function sendWav(stream, direction, part) {
     wav[43] = part;
-    stream.receive({ type: "translation_completed", session_id: 22, direction, audio_size: 44, audio_format: "wav" });
+    stream.receive({ type: "translation_completed", session_id: 31, direction, audio_size: 44, audio_format: "wav" });
     stream.dispatchEvent(new MessageEvent("message", { data: wav.slice().buffer }));
   }
   for (const [stream, direction, panel, player] of [
@@ -226,26 +187,16 @@ test("honors transcript preferences and only stops owned sessions", async () => 
   inSocket.receive({ type: "stream_end", reason: "client_stopped" });
   frame(outgoing);
   assert.equal(outSocket.sent.length, 2);
-  assert.equal(requests.filter(({ url }) => url.endsWith("/sessions/22/stop")).length, stopCount);
-  outgoing.onMessage.emit({ type: "stop" });
-  await tick();
-  assert.equal(requests.filter(({ url }) => url.endsWith("/sessions/22/stop")).length, stopCount + 1);
+  outSocket.receive({ type: "stream_end", reason: "meeting_ended" });
+  assert.equal(outSocket.readyState, 3);
+  assert.equal(outgoing.messages.at(-1).message, "Meetlate toplantısı sona erdi.");
+  assert.equal(requests.length, requestCount + 1);
 
   captureDenied = true;
-  const failed = connect({ direction: "incoming" });
+  const failed = connect("incoming");
   await tick();
   assert.equal(failed.messages.at(-1).type, "ended");
   assert.match(failed.messages.at(-1).message, /sekmesinin sesi açılamadı/);
 
-  const reversed = connect({ source: "en" });
-  await tick();
-  const reversedRequest = requests.filter(({ url }) => url.endsWith("/sessions/start")).at(-1);
-  assert.deepEqual(JSON.parse(reversedRequest.body), {
-    title: "Meetlate – Google Meet", source_language: "en", target_language: "tr",
-    save_transcript: 0, generate_report: 0,
-  });
-  assert.equal(socket.url, "ws://127.0.0.1:8000/api/streaming/22/outgoing");
-  reversed.onMessage.emit({ type: "stop" });
-  await tick();
-  assert.equal(reversed.messages.at(-1).type, "ended");
+  assert.ok(requests.every(({ method }) => (method ?? "GET") === "GET"));
 });

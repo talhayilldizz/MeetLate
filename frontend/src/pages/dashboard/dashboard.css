@@ -117,6 +117,68 @@
   margin-top: 6px;
 }
 
+.dashboard-meeting-form {
+  display: grid;
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.dashboard-meeting-form label {
+  display: grid;
+  gap: 4px;
+  font-size: 13px;
+}
+
+.dashboard-meeting-form input:not([type='checkbox']),
+.dashboard-meeting-form select {
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font: inherit;
+}
+
+.dashboard-meeting-form .dashboard-meeting-transcript {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.dashboard-meeting-transcript input {
+  accent-color: var(--color-primary);
+}
+
+.dashboard-meeting-button {
+  justify-self: start;
+  padding: 8px 13px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: var(--color-primary);
+  color: white;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.dashboard-meeting-button:disabled {
+  opacity: .6;
+  cursor: default;
+}
+
+.dashboard-meeting-button--end {
+  margin-top: 10px;
+  border-color: var(--color-border);
+  background: var(--color-surface);
+  color: var(--color-error);
+}
+
+.dashboard-card .dashboard-meeting-error {
+  margin-top: 8px;
+  color: var(--color-error);
+}
+
 /* Links */
 
 .dashboard-link {

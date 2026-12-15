@@ -30,38 +30,4 @@
   overflow-wrap: anywhere;
 }
 
-#meetlate-controls > label {
-  display: block;
-  margin-bottom: 5px;
-  color: var(--ml-text);
-  font-size: 12px;
-  font-weight: 650;
-}
-
-#meetlate-controls select {
-  display: block;
-  width: 100%;
-  min-height: 40px;
-  padding: 6px 10px;
-  border: 1px solid var(--ml-border);
-  border-radius: 10px;
-  background: var(--ml-surface);
-  color: var(--ml-text);
-  font: inherit;
-}
-
-#meetlate-controls select:disabled { opacity: .7; }
-
-#meetlate-controls > .ml-transcript-option {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 12px 0 0;
-}
-
-#meetlate-controls .ml-transcript-option input {
-  margin: 0;
-  accent-color: var(--ml-accent);
-}
-
-#meetlate-controls .ml-panel-actions { display: grid; margin-top: 12px; }
+#meetlate-controls .ml-panel-actions { display: grid; }

@@ -58,38 +58,18 @@ function send(run, message) {
   }
 }
 
-async function cleanup(run) {
-  const { meeting } = run;
-  let message = run.endMessage;
-  meeting.runs.delete(run.direction);
-  if (meeting.runs.size === 0) {
-    meeting.closing = true;
-    try {
-      if (meeting.ownsSession) {
-        const response = await request(`/api/sessions/${meeting.sessionId}/stop`, { method: "POST" });
-        if (!response.ok && response.status !== 409) throw new Error();
-      }
-    } catch {
-      message += " Yerel oturum kapatılamadı. Backend’de aktif oturumu kontrol et.";
-    }
-    activeMeeting = undefined;
-  }
-  send(run, { type: "ended", message });
-}
-
 function finish(run, message = "Canlı çeviri durduruldu.") {
   if (run.phase === "closed") return;
   run.phase = "closed";
-  run.endMessage = message;
   run.waitingWav.length = 0;
   clearTimeout(run.deadline);
   clearInterval(run.watchdog);
   run.socket?.close();
   run.capturePort?.disconnect();
   send(run, { type: "halt", message });
-  // A start request that was already submitted can still have created a session.
-  // Keep its response long enough to close that specific session.
-  if (!run.starting) void cleanup(run);
+  run.meeting.runs.delete(run.direction);
+  if (run.meeting.runs.size === 0) activeMeeting = undefined;
+  send(run, { type: "ended", message });
 }
 
 function drain(run) {
@@ -146,7 +126,8 @@ function relayBackend(run, data) {
         finish(run, "Yerel backend ses akışını reddetti.");
         break;
       case "stream_end":
-        finish(run, run.phase === "draining" ? undefined : "Yerel ses oturumu sona erdi.");
+        finish(run, event.reason === "meeting_ended" ? "Meetlate toplantısı sona erdi." :
+          run.phase === "draining" ? undefined : "Yerel ses oturumu sona erdi.");
         break;
     }
   } catch (error) {
@@ -187,64 +168,28 @@ function openSocket(run) {
   run.deadline = setTimeout(() => finish(run, "Yerel ses bağlantısı zaman aşımına uğradı."), 7000);
 }
 
-async function openSession(meeting) {
-  const { source, saveTranscript } = meeting;
-  const target = source === "tr" ? "en" : "tr";
-  const health = await request("/api/models/status");
-  if (!health.ok) throw new Error("Yerel model durumu okunamadı.");
-  const { status } = await health.json();
-  if ([...meeting.runs.values()].every((run) => run.phase === "closed")) return;
-  if (status !== "ready") throw new Error("Yerel modeller hazır değil. Backend durumunu kontrol et.");
-  const response = await request("/api/sessions/start", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      title: "Meetlate – Google Meet",
-      source_language: source,
-      target_language: target,
-      save_transcript: saveTranscript,
-      generate_report: 0,
-    }),
-  });
-  if (response.status === 409) {
-    const current = await request("/api/sessions/active");
-    const active = current.ok ? await current.json() : null;
-    if (!Number.isSafeInteger(active?.id) || active.id < 1 || active.status !== "active" ||
-        active.source_language !== source || active.target_language !== target ||
-        active.save_transcript !== saveTranscript) {
-      throw new Error("Yerel backend’de başka bir oturum açık. Dil ve kayıt ayarlarını kontrol et.");
-    }
-    meeting.sessionId = active.id;
-  } else if (response.ok) {
-    const session = await response.json();
-    if (!Number.isSafeInteger(session.id) || session.id < 1) throw new Error("Yerel oturum kimliği geçersiz.");
-    meeting.sessionId = session.id;
-    meeting.ownsSession = true;
-    if (session.save_transcript !== saveTranscript) {
-      throw new Error("Yerel oturumun kayıt ayarı seçiminle uyuşmuyor.");
-    }
-  } else if (response.status === 503) {
-    throw new Error("Yerel modeller seçilen dil yönü için hazır değil.");
-  } else {
-    throw new Error("Yerel çeviri oturumu başlatılamadı.");
+async function findActiveSession() {
+  const response = await request("/api/sessions/active");
+  if (!response.ok) throw new Error("Aktif Meetlate toplantısı okunamadı.");
+  const session = await response.json();
+  if (session === null) throw new Error("Önce Meetlate web arayüzünden bir toplantı başlat.");
+  if (!Number.isSafeInteger(session?.id) || session.id < 1 || session.status !== "active") {
+    throw new Error("Aktif Meetlate toplantısı geçersiz.");
   }
+  return session.id;
 }
 
 async function start(run) {
   try {
-    if (run.direction === "incoming") await Promise.all([run.meeting.opening, prepareTabAudio(run)]);
-    else await run.meeting.opening;
+    run.meeting.sessionId = await run.meeting.opening;
     if (run.phase === "closed") return;
-    if (!run.meeting.sessionId) throw new Error("Yerel Meetlate oturumu henüz açılmadı.");
+    if (run.direction === "incoming") await prepareTabAudio(run);
+    if (run.phase === "closed") return;
     openSocket(run);
   } catch (error) {
     finish(run, ["TypeError", "TimeoutError"].includes(error.name)
       ? "127.0.0.1:8000 adresindeki Meetlate backend’ine ulaşılamadı."
       : error.message);
-  } finally {
-    if (run.phase === "closed") await run.meeting.opening.catch(() => {});
-    run.starting = false;
-    if (run.phase === "closed") void cleanup(run);
   }
 }
 
@@ -317,22 +262,19 @@ chrome.runtime.onConnect.addListener((port) => {
   const room = new URL(sender.url).pathname.replace(/\/$/, "");
   let run;
   port.onMessage.addListener((message) => {
-    if (message?.type === "start" && !run && ["tr", "en"].includes(message.source)) {
-      const { source } = message;
-      const saveTranscript = message.saveTranscript === true ? 1 : 0;
-      if (activeMeeting && (activeMeeting.closing || activeMeeting.tabId !== tabId ||
+    if (message?.type === "start" && !run) {
+      if (activeMeeting && (activeMeeting.tabId !== tabId ||
           activeMeeting.documentId !== sender.documentId || activeMeeting.room !== room ||
-          activeMeeting.source !== source || activeMeeting.saveTranscript !== saveTranscript ||
           activeMeeting.runs.has(direction))) {
-        port.postMessage({ type: "ended", message: "Meetlate oturumu başka bir sekmede, ayarda veya aynı ses yönünde kullanımda." });
+        port.postMessage({ type: "ended", message: "Meetlate oturumu başka bir sekmede veya aynı ses yönünde kullanımda." });
         return;
       }
       const meeting = activeMeeting ??= {
-        tabId, documentId: sender.documentId, room, source, saveTranscript, runs: new Map(),
+        tabId, documentId: sender.documentId, room, runs: new Map(),
       };
-      run = { port, direction, meeting, connected: true, starting: true, phase: "starting", pendingWav: 0, waitingWav: [] };
+      run = { port, direction, meeting, connected: true, phase: "starting", pendingWav: 0, waitingWav: [] };
       meeting.runs.set(direction, run);
-      meeting.opening ??= openSession(meeting);
+      meeting.opening ??= findActiveSession();
       void start(run);
     }
     if (!run || run.phase === "closed") return;

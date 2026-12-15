@@ -44,6 +44,9 @@ export class StreamProtocol {
         this.audioSize = event.audio_size;
       }
     }
+    if (event.type === "stream_end" && typeof event.reason === "string") {
+      return { type: event.type, reason: event.reason };
+    }
     return { type: event.type };
   }
 }
