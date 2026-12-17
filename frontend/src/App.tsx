@@ -3,86 +3,80 @@ import {
   Routes,
   Route,
   Navigate,
-} from 'react-router-dom'
+} from "react-router-dom";
 
-import AppLayout from './layouts/AppLayout'
+import AppLayout from "./layouts/AppLayout";
 
-import Dashboard from './pages/dashboard/Dashboard'
-import Meetings from './pages/meetings/Meetings'
-import Transcripts from './pages/transcripts/Transcripts'
-import Settings from './pages/settings/Settings'
+import Dashboard from "./pages/dashboard/Dashboard";
+import Meetings from "./pages/meetings/Meetings";
+import Transcripts from "./pages/transcripts/Transcripts";
+import Reports from "./pages/reports/Reports";
+import Settings from "./pages/settings/Settings";
 
-interface PageProps {
-  title: string
-  description: string
-}
-
-function Page({ title, description }: PageProps) {
-  return (
-    <div className="page-header">
-      <h2>{title}</h2>
-      <p>{description}</p>
-    </div>
-  )
-}
 
 export default function App() {
+
   return (
+
     <HashRouter>
+
       <Routes>
 
-        <Route element={<AppLayout />}>
+        <Route path="/" element={<AppLayout />}>
 
+          {/* Dashboard */}
           <Route
             index
             element={<Dashboard />}
           />
 
+          {/* Meetings */}
           <Route
             path="meetings"
             element={<Meetings />}
           />
 
+          {/* Transcripts */}
           <Route
             path="transcripts"
             element={<Transcripts />}
           />
 
+          {/* Reports */}
           <Route
             path="reports"
-            element={
-              <Page
-                title="Reports"
-                description="View your AI-generated meeting reports."
-              />
-            }
+            element={<Reports />}
           />
 
+          {/* AI Assistant */}
           <Route
             path="assistant"
             element={
-              <Page
-                title="AI Assistant"
-                description="Chat with your meeting history."
-              />
+              <div>
+                <h1>AI Assistant</h1>
+                <p>Coming soon.</p>
+              </div>
             }
           />
 
+          {/* Model Management */}
           <Route
             path="models"
             element={
-              <Page
-                title="Models"
-                description="Manage your local AI models."
-              />
+              <div>
+                <h1>Models</h1>
+                <p>Coming soon.</p>
+              </div>
             }
           />
 
+          {/* Settings */}
           <Route
             path="settings"
             element={<Settings />}
           />
 
+          {/* Invalid routes */}
           <Route
             path="*"
             element={<Navigate to="/" replace />}
@@ -91,6 +85,9 @@ export default function App() {
         </Route>
 
       </Routes>
+
     </HashRouter>
-  )
+
+  );
+
 }
