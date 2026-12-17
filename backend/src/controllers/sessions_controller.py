@@ -1,7 +1,9 @@
 from fastapi import HTTPException
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
-
+from src.runtime.report_task_manager import (
+    report_task_manager
+)
 from src.database.base import utc_now
 from src.models.session import MeetingSession
 from src.models.settings import Settings
@@ -159,18 +161,15 @@ class SessionController:
 
         try:
             await db.execute(text("BEGIN IMMEDIATE"))
-
             session = await SessionController.get_session(
                 db,
                 session_id
             )
-
             if session.status != "active":
                 raise HTTPException(
                     status_code=409,
                     detail="Session is not active"
                 )
-
             session.status = "completed"
             session.ended_at = utc_now()
 
@@ -180,10 +179,13 @@ class SessionController:
             await db.rollback()
             raise
 
-        # Toplantıya ait WebSocket bağlantılarına
-        # kapanma sinyali gönder
-        connection_manager.request_stop(session_id)
 
+        connection_manager.request_stop(session_id)
         await db.refresh(session)
+
+        if session.generate_report and session.save_transcript:
+            report_task_manager.schedule(
+                session_id=session_id
+            )
 
         return session
