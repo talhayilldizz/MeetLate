@@ -3,8 +3,9 @@ import asyncio
 from time import perf_counter
 
 from src.engines.stt.whisper_engine import WhisperEngine
-from src.engines.translation.qwen_engine import QwenEngine
+from src.engines.translation.translation_engine import TranslationEngine
 from src.engines.tts.piper_engine import PiperEngine
+from src.runtime.task_cleanup import finish_before_cancel
 
 
 class ModelPreloader:
@@ -15,23 +16,18 @@ class ModelPreloader:
         "en": "Hello, today we are starting our meeting."
     }
 
-    LANGUAGES = {
-        "tr": "Turkish",
-        "en": "English"
-    }
-
     @classmethod
     async def warmup_tts(
         cls,
         language: str
     ) -> bytes:
 
-        return await asyncio.to_thread(
+        return await finish_before_cancel(asyncio.to_thread(
             PiperEngine.synthesize,
             cls.SAMPLE_TEXTS[language],
             language,
             1.0
-        )
+        ))
 
     @staticmethod
     async def warmup_stt(
@@ -40,12 +36,12 @@ class ModelPreloader:
         model: str
     ):
 
-        result = await asyncio.to_thread(
+        result = await finish_before_cancel(asyncio.to_thread(
             WhisperEngine.transcribe,
             audio_bytes,
             language,
             model
-        )
+        ))
 
         if not result["text"].strip():
             raise RuntimeError("STT warm-up failed")
@@ -58,12 +54,12 @@ class ModelPreloader:
         model: str
     ):
 
-        result = await QwenEngine.translate(
+        result = await finish_before_cancel(TranslationEngine.translate(
             text=cls.SAMPLE_TEXTS[source_language],
-            source_language=cls.LANGUAGES[source_language],
-            target_language=cls.LANGUAGES[target_language],
+            source_language=source_language,
+            target_language=target_language,
             model=model
-        )
+        ))
 
         if not result.strip():
             raise RuntimeError("Translation warm-up failed")

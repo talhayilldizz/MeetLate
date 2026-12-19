@@ -1,3 +1,4 @@
+import asyncio
 import json
 from typing import Any, TypeVar
 
@@ -8,12 +9,57 @@ from src.core.config import (
     OLLAMA_BASE_URL,
     OLLAMA_TIMEOUT
 )
+from src.runtime.task_cleanup import finish_before_cancel
 
 
 OutputT = TypeVar("OutputT", bound=BaseModel)
 
 
 class OllamaEngine:
+
+    @staticmethod
+    async def unload(model: str) -> None:
+        base = OLLAMA_BASE_URL.rstrip("/")
+        async with httpx.AsyncClient(timeout=10, trust_env=False) as client:
+            async def resident() -> bool:
+                response = await client.get(f"{base}/api/ps")
+                response.raise_for_status()
+                result = response.json()
+                if result.get("error"):
+                    raise RuntimeError("Ollama model check failed")
+                models = result["models"]
+                if not isinstance(models, list):
+                    raise ValueError("Invalid Ollama model list")
+                for entry in models:
+                    name = entry.get("name") or entry.get("model")
+                    if not isinstance(name, str) or not name:
+                        raise ValueError("Invalid Ollama model name")
+                    if name == model or name == f"{model}:latest":
+                        return True
+                return False
+
+            # A previous process may have left a pinned model behind.
+            if not await resident():
+                return
+
+            response = await client.post(
+                f"{base}/api/generate",
+                json={
+                    "model": model,
+                    "prompt": "",
+                    "stream": False,
+                    "keep_alive": 0
+                }
+            )
+            response.raise_for_status()
+            result = response.json()
+            if result.get("error") or result.get("done") is not True:
+                raise RuntimeError("Ollama unload failed")
+
+            # Ollama may acknowledge the request before releasing the runner.
+            async with asyncio.timeout(10):
+                while await resident():
+                    await asyncio.sleep(0.1)
 
     @staticmethod
     async def chat_message(
@@ -51,10 +97,10 @@ class OllamaEngine:
             trust_env=False
         ) as client:
 
-            response = await client.post(
+            response = await finish_before_cancel(client.post(
                 f"{OLLAMA_BASE_URL.rstrip('/')}/api/chat",
                 json=payload
-            )
+            ))
 
             response.raise_for_status()
             result = response.json()

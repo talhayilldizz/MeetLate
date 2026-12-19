@@ -1,4 +1,4 @@
-from src.engines.translation.qwen_engine import QwenEngine
+from src.engines.translation.translation_engine import TranslationEngine
 from src.pipelines.context import PipelineContext
 
 
@@ -32,10 +32,10 @@ class TranslationStage:
                 "Unsupported translation language"
             )
 
-        translated_text = await QwenEngine.translate(
+        translated_text = await TranslationEngine.translate(
             text=context.original_text,
-            source_language=source,
-            target_language=target,
+            source_language=context.input_language,
+            target_language=context.output_language,
             model=context.llm_model
         )
 

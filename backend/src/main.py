@@ -20,6 +20,8 @@ from src.routers.pipeline_router import router as pipeline_router
 from src.routers.report_router import router as report_router
 from src.routers.model_router import router as model_router
 from src.routers.streaming_router import router as streaming_router
+from src.runtime.connection_manager import connection_manager
+from src.runtime.model_lifecycle import model_lifecycle_lock
 from src.runtime.model_manager import model_manager
 from src.runtime.report_task_manager import report_task_manager
 
@@ -51,6 +53,8 @@ async def lifespan(app: FastAPI):
     logger.info("Application starting")
 
     await init_db()
+    connection_manager.startup()
+    model_manager.startup()
     report_task_manager.startup()
 
     preload_task = asyncio.create_task(
@@ -68,6 +72,7 @@ async def lifespan(app: FastAPI):
 
     finally:
         logger.info("Application shutting down")
+        model_manager.begin_shutdown()
 
         try:
             await report_task_manager.shutdown()
@@ -84,7 +89,9 @@ async def lifespan(app: FastAPI):
             finally:
 
                 try:
-                    await model_manager.shutdown()
+                    async with model_lifecycle_lock:
+                        await connection_manager.shutdown()
+                        await model_manager.shutdown()
 
                 finally:
                     await engine.dispose()

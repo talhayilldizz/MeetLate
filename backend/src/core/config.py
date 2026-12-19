@@ -68,3 +68,6 @@ STT_MODEL_DIR = WEIGHTS_DIR / "whisper"
 
 TTS_DEVICE = os.getenv("TTS_DEVICE", "cpu")
 TTS_MODELS_DIR = WEIGHTS_DIR / "tts"
+
+
+DEFAULT_TRANSLATION_MODEL = "translategemma:4b"

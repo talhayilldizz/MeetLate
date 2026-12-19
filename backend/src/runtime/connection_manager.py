@@ -3,6 +3,9 @@ import asyncio
 
 class ConnectionManager:
     def __init__(self):
+        self._closing = False
+        self._idle = asyncio.Event()
+        self._idle.set()
         self._connections: dict[
             tuple[int, str],
             asyncio.Event
@@ -14,9 +17,10 @@ class ConnectionManager:
         direction: str
     ) -> asyncio.Event | None:
         key = (session_id, direction)
-        if key in self._connections:
+        if self._closing or key in self._connections:
             return None
         stop_event = asyncio.Event()
+        self._idle.clear()
         self._connections[key] = stop_event
         return stop_event
 
@@ -29,6 +33,24 @@ class ConnectionManager:
         key = (session_id, direction)
         if self._connections.get(key) is stop_event:
             self._connections.pop(key, None)
+            if not self._connections:
+                self._idle.set()
+
+    @property
+    def has_connections(self) -> bool:
+        return bool(self._connections)
+
+    async def wait_until_idle(self) -> None:
+        await self._idle.wait()
+
+    def startup(self) -> None:
+        self._closing = False
+
+    async def shutdown(self) -> None:
+        self._closing = True
+        for event in self._connections.values():
+            event.set()
+        await self.wait_until_idle()
 
     def is_connected(
         self,

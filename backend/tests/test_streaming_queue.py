@@ -2,6 +2,7 @@ import asyncio
 from contextlib import suppress
 from io import BytesIO
 from faster_whisper.audio import decode_audio
+from src.core.config import DEFAULT_TRANSLATION_MODEL
 from src.engines.tts.piper_engine import PiperEngine
 from src.pipelines.streaming_pipeline import StreamingPipeline
 from src.pipelines.streaming_queue import StreamingQueue
@@ -34,7 +35,7 @@ async def main():
         source_language="tr",
         target_language="en",
         stt_model="small",
-        llm_model="qwen3:8b"
+        llm_model=DEFAULT_TRANSLATION_MODEL
     )
 
     queue = StreamingQueue(
