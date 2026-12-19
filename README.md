@@ -8,13 +8,13 @@
 
 Meetlate, aynı toplantıda farklı dillerde konuşan kişilerin görüşmeye kendi dillerinde katılabilmesi için geliştirilen Windows odaklı bir proje. İlk kullanım senaryosu **Google Meet’te Türkçe ↔ İngilizce görüşmeler**. Örneğin sen Türkçe konuştuğunda karşı taraf İngilizce çeviriyi Meet içinde duyar. O İngilizce yanıt verdiğinde Türkçe çeviri senin kulaklığında veya hoparlöründe çalar.
 
-- **Görüşme sırasında** tarayıcı eklentisi mikrofon ve Meet sekmesinin sesini işler. Web arayüzünden çeviri yönünü ve kayıt tercihini seçebilir, oturumu başlatıp bitirebilirsin.
-- **Görüşme sonrasında** kayıt açıksa orijinal konuşmayı ve çevirisini birlikte inceleyebilirsin. Meetlate tamamlanmış oturumdan özet, kararlar, aksiyonlar ve konuşulan konuları çıkarır. Rapor, ilgili transkript segmentlerinin referanslarını içerir ve Markdown olarak indirilebilir.
+- **Görüşme sırasında** tarayıcı eklentisi mikrofon ve Meet sekmesinin sesini işler. TranslateGemma 4B Türkçe ve İngilizce metinleri iki yönde çevirir. Web arayüzünden çeviri yönünü ve kayıt tercihini seçebilir, oturumu başlatıp bitirebilirsin.
+- **Görüşme sonrasında** kayıt açıksa orijinal konuşmayı ve çevirisini birlikte inceleyebilirsin. Meetlate, TranslateGemma’yı GPU belleğinden boşaltır. Qwen3 8B modelini kullanan dört uzman yapay zekâ ajanı toplantının özetini, kararlarını, aksiyonlarını ve konuşulan konularını çıkarır. ReportAgent bu çıktıları bir araya getirerek ilgili transkript segmentlerinin referanslarını içeren, Markdown olarak indirilebilir bir rapor oluşturur. Rapor işlemi tamamlandığında çeviri modeli tekrar hazırlanır.
 - **Yerel işlem** sayesinde konuşma algılama, çeviri ve rapor analizi bilgisayarında çalışır. Transkript kaydı varsayılan olarak kapalıdır. Kaydetmeyi seçtiğinde metinler ve rapor çıktıları yerel diskte tutulur.
 
 > **Geliştirme durumu.** Meetlate yerel bir MVP. Eklentinin `0.3.x` sürümlerinde giden çeviri gerçek bir Meet görüşmesinde denendi. Güncel `0.4.0` için [iki yönlü görüşme testi](browser_extension/README.md) ayrı bir doğrulama adımıdır.
 
-[Windows kurulumu](#geliştirme-ortamını-kurma-windows) · [İlk görüşme](#google-meet-ile-ilk-görüşme) · [Mimari](#mimari) · [API](#api) · [Testler](#testler)
+[Windows kurulumu](#geliştirme-ortamını-kurma-windows) · [İlk görüşme](#google-meet-ile-ilk-görüşme) · [Mimari](#mimari) · [GPU model yaşam döngüsü](#gpu-model-yaşam-döngüsü) · [API](#api) · [Testler](#testler)
 
 ## Geliştirme ortamını kurma (Windows)
 
@@ -68,14 +68,14 @@ TRANSFORMERS_OFFLINE=1
 
 ### 4. Whisper ve Piper ağırlıklarını indir
 
-Repo kökünde aşağıdaki PowerShell komutlarını çalıştır. Whisper için çok dilli `small` modeli, Piper için Türkçe DFKI ve İngilizce Lessac sesleri kullanılır.
+Repo kökünde aşağıdaki PowerShell komutlarını çalıştır. Faster Whisper için çok dilli `medium` modeli, Piper için Türkçe DFKI ve İngilizce Lessac sesleri kullanılır.
 
 ```powershell
-New-Item -ItemType Directory -Force data/weights/whisper/small, data/weights/tts, data/database, data/meetings | Out-Null
+New-Item -ItemType Directory -Force data/weights/whisper/medium, data/weights/tts, data/database, data/meetings | Out-Null
 
-$whisperUrl = "https://huggingface.co/Systran/faster-whisper-small/resolve/main"
+$whisperUrl = "https://huggingface.co/Systran/faster-whisper-medium/resolve/main"
 foreach ($name in @("config.json", "model.bin", "tokenizer.json", "vocabulary.txt")) {
-    curl.exe -fL "$whisperUrl/$name" -o "data/weights/whisper/small/$name"
+    curl.exe -fL "$whisperUrl/$name" -o "data/weights/whisper/medium/$name"
     if ($LASTEXITCODE -ne 0) { throw "Whisper dosyası indirilemedi: $name" }
 }
 
@@ -92,7 +92,7 @@ foreach ($voice in $voices.Keys) {
 }
 ```
 
-Model kaynakları ve lisansları için [Faster Whisper Small](https://huggingface.co/Systran/faster-whisper-small) ve [Piper Voices](https://huggingface.co/rhasspy/piper-voices).
+Model kaynakları ve lisansları için [Faster Whisper Medium](https://huggingface.co/Systran/faster-whisper-medium) ve [Piper Voices](https://huggingface.co/rhasspy/piper-voices).
 
 ### 5. Veritabanını hazırla ve uygulamayı başlat
 
@@ -102,11 +102,19 @@ docker compose run --rm backend alembic upgrade head
 docker compose up -d backend frontend
 ```
 
-Backend açılırken modelleri hazırlar. Aşağıdaki istekte `status` alanı `ready` olduğunda görüşme başlatabilirsin. Hazırlığı izlemek için `docker compose logs -f backend` komutunu kullan. Mevcut bir veritabanına migration uygulamadan önce yedek al.
+Backend açılırken önceki çalışmadan kalan Qwen3 8B modelini boşaltır, yapılandırılan Whisper modelini ve Piper’ı CPU’da hazırlar ve TranslateGemma 4B ile iki yönde çeviri warm-up’ı yapar. Yeni veritabanında `stt_model` alanı `small` olarak gelebilir. Backend erişilebilir olduğunda ve aktif toplantı yokken aşağıdaki komutlarla Whisper Medium seçimini kaydet ve model hazırlığını tamamla.
 
 ```powershell
+$settings = Invoke-RestMethod http://127.0.0.1:8000/api/settings
+if ($settings.stt_model -ne "medium") {
+    Invoke-RestMethod -Method Patch -Uri "http://127.0.0.1:8000/api/settings" -ContentType "application/json" -Body '{"stt_model":"medium"}'
+}
+Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:8000/api/models/preload"
 Invoke-RestMethod http://127.0.0.1:8000/api/models/status
+ollama ps
 ```
+
+`status` alanı `ready`, `configuration.stt_model` alanı `medium` olduğunda görüşme başlatabilirsin. Hazırlığı izlemek için `docker compose logs -f backend` komutunu kullan. Mevcut bir veritabanına migration uygulamadan önce yedek al.
 
 | Adres | Kullanım |
 |---|---|
@@ -125,7 +133,7 @@ Chrome’da `chrome://extensions`, Edge’de `edge://extensions` sayfasını aç
 2. **Start meeting** ile Meetlate oturumunu aç. Google Meet görüşmesine katıl. Tarayıcı araç çubuğundaki Meetlate simgesinden **Meet panelini aç**, ardından panelde **Çeviriyi başlat** düğmesine bas.
 3. **İki yönlü çeviri açık** durumunu bekle. Türkçe → İngilizce ayarında sen Türkçe konuşup kısa bir ara verdiğinde karşı taraf İngilizce çeviriyi duymalı. Karşı taraf İngilizce konuştuğunda cihazında Türkçe çeviri çalmalı.
 4. **Çeviriyi durdur** ile eklentinin ses bağlantılarını kapat. Fiziksel mikrofona dönmek için panelde beliren **Toplantı mikrofonuna dön** seçeneğini kullan. Meetlate oturumunu tamamlamak için web arayüzünde **End meeting** düğmesine bas.
-5. Kayıtlı metinleri **Transcripts** ekranında aç. **Reports** ekranında otomatik raporu bekle veya **Generate Report** ile manuel üretim başlat. Rapor için tamamlanmış bir oturum ve en az bir kayıtlı transkript segmenti gerekir.
+5. Kayıtlı metinleri **Transcripts** ekranında aç. **Reports** ekranında otomatik raporu bekle veya **Generate Report** ile manuel üretim başlat. Rapor için tamamlanmış bir oturum ve en az bir kayıtlı transkript segmenti gerekir. Qwen3 ile rapor üretilirken yeni toplantı başlatılamaz. TranslateGemma tekrar `ready` olduğunda yeni görüşmeye geçebilirsin.
 
 Görüşmeden önce katılımcıları çeviri ve varsa kayıt hakkında bilgilendir. Yerel oynatma Windows’un varsayılan ses çıkışını kullanır. [İki katılımcılı canlı test](browser_extension/README.md)
 
@@ -141,29 +149,58 @@ flowchart LR
     BRIDGE["Windows Audio Bridge"]
 
     subgraph BACKEND["FastAPI · Docker"]
+        direction TB
         API["REST ve WebSocket"]
-        LIVE["Canlı ses çevirisi"]
-        REPORT["Toplantı sonrası analiz"]
+        LIVE["Speech-to-speech ve streaming pipeline"]
+        CPU["CPU<br/>Silero VAD · Faster Whisper medium · Piper"]
+        TRANSLATE["TranslationEngine<br/>TranslateGemmaEngine"]
+        REPORT["ReportWorkflow<br/>Qwen ajanları"]
+        LIFECYCLE["ModelManager · ReportTaskManager<br/>model_lifecycle_lock"]
+        API --> LIVE
+        LIVE <--> CPU
+        LIVE <--> TRANSLATE
+        API -->|"Oturum · preload · rapor"| LIFECYCLE
+        LIFECYCLE -->|"Model geçişinden sonra"| REPORT
+    end
+
+    subgraph OLLAMA["Windows · Ollama · GPU (dönüşümlü)"]
+        direction TB
+        GEMMA["translategemma:4b<br/>Toplantı çevirisi"]
+        QWEN["qwen3:8b<br/>Ajan analizi"]
     end
 
     DB[("SQLite")]
     FILES["JSON ve Markdown"]
-    OLLAMA["Windows · Ollama<br/>TranslateGemma veya Qwen"]
 
     UI -->|"REST · Vite proxy"| API
     MEET <-->|"WebRTC ve sekme sesi"| EXT
     EXT <-->|"REST ve iki WebSocket"| API
     BRIDGE <-->|"Ses testi · WebSocket"| API
-    API --> LIVE
-    API --> REPORT
     API <--> DB
     API -->|"Rapor içeriğini oku"| FILES
-    LIVE <-->|"Metin çevirisi"| OLLAMA
+    TRANSLATE <-->|"TR ↔ EN metin çevirisi"| GEMMA
+    LIFECYCLE -.->|"Preload ve unload"| GEMMA
+    LIFECYCLE -.->|"Unload"| QWEN
     LIVE -->|"Kayıt açıksa transkript"| DB
-    REPORT <-->|"Yapılandırılmış analiz"| OLLAMA
+    REPORT <-->|"Pydantic şemalarına göre analiz"| QWEN
     REPORT <--> DB
     REPORT --> FILES
+
+    classDef translation fill:#E8F5EE,stroke:#478368,color:#164734
+    classDef agent fill:#EAF3FC,stroke:#5C83A9,color:#193652
+    class GEMMA,TRANSLATE translation
+    class QWEN,REPORT agent
 ```
+
+Ollama’da çeviri ve ajan modelleri aynı GPU belleğini sırayla kullanır. TranslateGemma normal çeviri yolunda çalışır, Qwen rapor üretimi için yüklenir.
+
+| Model | Çalışma ortamı | Görevi |
+|---|---|---|
+| Silero VAD | CPU · Backend | Konuşma başlangıcı ve bitişini belirleme |
+| Faster Whisper `medium` | CPU · Backend | Konuşmayı kaynak dilde metne dönüştürme (STT) |
+| TranslateGemma `translategemma:4b` | GPU · Ollama | TR ↔ EN metin çevirisi (normal ve streaming) |
+| Piper (DFKI / Lessac) | CPU · Backend | Hedef dilde konuşma sentezleme (TTS) |
+| Qwen3 `qwen3:8b` | GPU · Ollama | Toplantı sonrası çok ajanlı analiz |
 
 ### Canlı ses akışı
 
@@ -177,52 +214,114 @@ sequenceDiagram
     participant UI as Web arayüzü
     participant EXT as Meet eklentisi
     participant API as FastAPI
-    participant PIPE as Ses işleme hattı
+    participant PIPE as StreamingPipeline ve FIFO
+    participant GEMMA as Ollama / TranslateGemma 4B
 
     UI->>API: POST /api/sessions/start
     API-->>UI: Aktif oturum ve session_id
     EXT->>API: GET /api/sessions/active
     API-->>EXT: Aynı session_id
     EXT->>API: outgoing ve incoming WebSocket bağlantıları (?early_tts=1)
+    API->>API: Aktif oturum, model readiness ve bağlantı kontrolü
     API-->>EXT: Her bağlantıya stream_ready
     loop Her yön kendi kuyruğunda
         EXT->>API: PCM16 kareleri ve sessizlik
-        API->>PIPE: Silero VAD ile belirlenen konuşma segmenti
-        PIPE->>PIPE: Faster Whisper → TranslateGemma → Piper
-        opt Early TTS
-            loop Her çevrilen cümle için
-                PIPE-->>API: Cümle WAV parçası
-                API-->>EXT: translation_audio_chunk JSON
-                API-->>EXT: İlişkili binary WAV
+        API->>PIPE: Silero VAD ile konuşma segmentini algıla
+        PIPE->>PIPE: Segmenti FIFO kuyruğundan al, Faster Whisper Medium ile STT
+        alt Early TTS
+            PIPE->>GEMMA: Kaynak metin ve hedef dil (streaming)
+            loop Çeviri metni geldikçe
+                GEMMA-->>PIPE: Metin parçaları
+                opt SentenceBuffer seslendirilecek cümle oluşturduğunda
+                    PIPE->>PIPE: Piper ile cümleyi seslendir
+                    PIPE-->>API: Cümle WAV parçası
+                    API-->>EXT: translation_audio_chunk JSON
+                    API-->>EXT: İlişkili binary WAV
+                end
             end
+        else Normal çeviri
+            PIPE->>GEMMA: Kaynak metin ve hedef dil
+            GEMMA-->>PIPE: Çeviri metninin tamamı
+            PIPE->>PIPE: Piper ile tek WAV oluştur
         end
         PIPE-->>API: Metinler ve süreler
         opt Transkript kaydı açık
             API->>API: Oturum ve izin kontrolü, SQLite kaydı
         end
         API-->>EXT: translation_completed JSON
-        opt Eski WebSocket protokolü
+        opt Normal çeviri modu
             API-->>EXT: Varsa ilişkili binary WAV
         end
     end
     UI->>API: POST /api/sessions/{id}/stop
     API-->>EXT: stream_end / meeting_ended
+    API->>API: Worker ve devam eden inference işlemlerini bekle
+    Note over API,GEMMA: Bağlantılar tamamen sonlanana kadar model geçişi engellenir
 ```
 
 - Her yönde bağımsız konuşma algılama durumu, üç bekleyen segment kapasiteli FIFO kuyruk ve oynatma hattı bulunur. Backend’de `queue_full` bir konuşma segmentinin kuyruğa alınamadığını bildirir. Eklentinin oynatma kuyruğu da kapasitesine ulaştığında atlanan çeviriyi panelde gösterir.
-- Faster Whisper konuşmayı metne dönüştürür, yerel TranslateGemma metni çevirir, Piper hedef dilde sesi üretir. Dosya çevirisi de aynı model aşamalarından geçer.
+- Normal ses çevirisinde `SpeechToSpeechPipeline`, Faster Whisper Medium ile metni çıkarır, `TranslationEngine` üzerinden TranslateGemma’yı çağırır ve Piper ile tek WAV üretir. REST ses dosyası çevirisi de bu hattı kullanır. Bağımsız REST metin çevirileri doğrudan `TranslationEngine` üzerinden aynı modeli kullanır.
+- Early TTS modunda `StreamingTranslationStage`, TranslateGemma’dan gelen metin akışını `SentenceBuffer` ile cümlelere ayırır. Piper, hazır cümleleri sırayla seslendirirken TranslateGemma sonraki metin parçalarını üretmeye devam edebilir. Metin akışı bittiğinde tamponda kalan metin de seslendirilir.
 - Gelen çeviri, yakalanan Meet sekmesinin dışındaki offscreen ses bağlamında oynatılır. Giden çeviriyi durdurduktan sonra fiziksel mikrofona dönüş panelden açık bir kullanıcı eylemi gerektirir.
 
-[Ses oturumu](backend/src/streaming/stream_session.py) · [Çeviri hattı](backend/src/pipelines/speech_to_speech_pipeline.py) · [Eklenti ses katmanı](browser_extension/README.md#ses-ve-oturum)
+[Ses oturumu](backend/src/streaming/stream_session.py) · [Çeviri hattı](backend/src/pipelines/speech_to_speech_pipeline.py) · [Streaming çeviri](backend/src/pipelines/stages/streaming_translation_stage.py) · [TranslateGemma engine](backend/src/engines/translation/translategemma_engine.py) · [Eklenti ses katmanı](browser_extension/README.md#ses-ve-oturum)
 
 ### GPU model yaşam döngüsü
 
-- **Açılış ve çeviri.** Backend, önceki çalışmadan kalan `qwen3:8b` varsa boşaltır. Whisper ve Piper’ı CPU’da, `translategemma:4b` modelini Ollama’da iki yön için hazırlar. `settings.llm_model` çeviri modelidir. Açılışta bu alandaki eski `qwen3:8b` varsayılanı `translategemma:4b` olarak güncellenir. Diğer ayarlar korunur. Ajanlar modeli [AgentConfig](backend/src/agents/agent_config.py) üzerinden seçer.
+Meetlate, model hazırlığını `ModelManager` ile, rapor zamanlamasını `ReportTaskManager` ile yürütür. Aşağıdaki akış normal açılışı ve çeviri–rapor geçişini gösterir. İki Ollama modeli aynı anda GPU’ya yüklenmez. Model değişmeden önce boşaltmanın tamamlandığı doğrulanır.
+
+```mermaid
+flowchart TD
+    START["Backend açılışı / manuel preload"] --> GUARD{"Aktif toplantı veya açık<br/>WebSocket bağlantısı var mı?"}
+    GUARD -->|"Evet"| BLOCKED["Yeni model hazırlığı engellenir"]
+    GUARD -->|"Hayır"| UNLOAD_Q["loading<br/>Kalan Qwen3 8B modelini boşalt"]
+    UNLOAD_Q -->|"Boşaltma doğrulandı"| PRELOAD["loading<br/>Whisper Medium ve Piper warm-up<br/>TranslateGemma 4B preload · TR ↔ EN"]
+    PRELOAD -->|"Hazırlık başarılı"| READY["ready<br/>TranslateGemma 4B"]
+    READY -->|"Toplantı başlangıcı"| MEETING["Aktif toplantı<br/>TranslateGemma ile iki yönlü çeviri"]
+    MEETING -->|"Toplantı sonu"| READY
+    READY -->|"Rapor isteği"| WAIT["Aktif toplantının bitmesini ve<br/>WebSocket worker'larının sonlanmasını bekle"]
+    MEETING -->|"Rapor planlandı"| WAIT
+    WAIT --> ELIGIBLE{"Rapor üretmeye uygun mu?"}
+    ELIGIBLE -->|"Hayır"| READY
+    ELIGIBLE -->|"Evet"| UNLOAD_G["unloading<br/>TranslateGemma 4B modelini boşalt"]
+    UNLOAD_G -->|"Boşaltma doğrulandı"| AGENTS["idle<br/>Qwen3 8B ile çok ajanlı rapor"]
+    AGENTS -->|"Başarı veya hata"| CLEANUP["unloading<br/>Qwen3 8B modelini boşalt"]
+    CLEANUP -->|"Boşaltma doğrulandı"| CLOSING{"Backend kapanıyor mu?"}
+    CLOSING -->|"Hayır"| PRELOAD
+    CLOSING -->|"Evet"| STOPPED["idle<br/>Model yeniden yüklenmez"]
+    READY -->|"Backend kapanıyor"| SHUTDOWN["unloading<br/>TranslateGemma 4B modelini boşalt"]
+    SHUTDOWN -->|"Boşaltma doğrulandı"| STOPPED
+    UNLOAD_Q -->|"Hata"| FAILED["failed<br/>Çeviri hazır değil"]
+    PRELOAD -->|"Hata"| FAILED
+    UNLOAD_G -->|"Hata"| FAILED
+    CLEANUP -->|"Hata"| FAILED
+    SHUTDOWN -->|"Hata"| FAILED
+    FAILED -->|"Sorun giderildi, manuel preload"| START
+
+    classDef translation fill:#E8F5EE,stroke:#478368,color:#164734
+    classDef agent fill:#EAF3FC,stroke:#5C83A9,color:#193652
+    classDef error fill:#FCE9E7,stroke:#B75D55,color:#702B25
+    class PRELOAD,READY,MEETING translation
+    class AGENTS agent
+    class FAILED error
+```
+
+- **Açılış ve çeviri.** Backend, önceki çalışmadan kalan `qwen3:8b` varsa boşaltır. Whisper Medium ve Piper’ı CPU’da, `translategemma:4b` modelini Ollama’da iki yön için hazırlar. `settings.stt_model` için `medium` kullanılır. `settings.llm_model` çeviri modelidir. Açılışta bu alandaki eski `qwen3:8b` varsayılanı `translategemma:4b` olarak güncellenir. Diğer ayarlar korunur. Ajanlar modeli [AgentConfig](backend/src/agents/agent_config.py) üzerinden seçer.
 - **Rapor.** Otomatik ve manuel işler aktif toplantının bitmesini ve her iki yöndeki WebSocket görevlerinin sonlanmasını bekler. İptal durumunda devam eden inference tamamlanana kadar bağlantı kaydı korunur. Uygunluk kontrolünden sonra TranslateGemma boşaltılır. Ajanlar ilk çağrıda `qwen3:8b` yükler. Rapor başarılı olsa da hata verse de Qwen boşaltılır. Uygulama kapanmıyorsa çeviri tekrar hazırlanır.
 - **Eş zamanlılık.** Tek backend sürecinde `model_lifecycle_lock` raporu, oturum başlangıcını, WebSocket kaydını, manuel hazırlığı ve REST çevirilerini koordine eder. Canlı sesin iki yönü paralel çalışır. Geçiş sırasında oturum başlangıcı `503` dönebilir. Aktif toplantı veya kapanan bağlantı varken zorunlu preload ve model değişikliği `409` döner. Hazır ayarlarla normal preload önbellekten yanıt verebilir.
 - **Doğrulama.** Backend, [Ollama boşaltma isteğinden](https://docs.ollama.com/faq) sonra modelin [çalışan modeller listesinden](https://docs.ollama.com/api/ps) çıktığını doğrular. Boşaltma veya hazırlık başarısızsa durum `failed` olur. Sorunu giderdikten sonra toplantı yokken `POST /api/models/preload?force=true` ile yeniden dene. `ollama ps` ile yüklenen modeli kontrol edebilirsin. Aynı Ollama sunucusuna dışarıdan yapılan çağrılar bu kilide katılmaz.
 
+| `GET /api/models/status` | Çeviri ve toplantı durumu |
+|---|---|
+| `loading` | Model hazırlığı sürüyor. |
+| `ready` | Çeviri yapılandırması hazır. Yeni oturum için aktif toplantı ve kilit de kontrol edilir. |
+| `unloading` | Modelin bellekten çıkarılması bekleniyor. |
+| `idle` | Çeviri modeli hazır değil. Qwen ile rapor çalışırken de bu durum döner. |
+| `failed` | Model hazırlığı veya boşaltma işlemi başarısız oldu. |
+
 Bu sürümde çeviri için yalnızca `translategemma:4b` desteklenir. Eski bir özel model ayarı korunmuşsa toplantı yokken `PATCH /api/settings` ile `{"llm_model":"translategemma:4b"}` gönderip preload işlemini tekrarla. Backend yeniden başladığında SQLite’ta aktif oturum varsa otomatik hazırlık da engellenir. Oturumu kontrol et ve tamamlandıktan sonra manuel hazırlığı çalıştır. Çeviri hazır olana kadar REST çeviri istekleri `503` dönebilir.
+
+[Model yönetimi](backend/src/runtime/model_manager.py) · [Model yaşam döngüsü kilidi](backend/src/runtime/model_lifecycle.py) · [Model preloader](backend/src/runtime/model_preloader.py) · [Bağlantı yönetimi](backend/src/runtime/connection_manager.py)
 
 ### Toplantı sonrası rapor
 
@@ -233,10 +332,17 @@ flowchart TD
     subgraph REQUEST["Rapor isteği ve zamanlama"]
         STOP["End meeting<br/>Oturum tamamlandı"] --> AUTO{"Otomatik rapor ve kayıt açık mı?"}
         AUTO -->|"Hayır"| SKIP["Otomatik iş planlanmaz"]
-        AUTO -->|"Evet"| QUEUE["ReportTaskManager<br/>Toplantının ve ses görevlerinin bitmesini bekler"]
+        AUTO -->|"Evet"| QUEUE["ReportTaskManager<br/>Aktif toplantının ve tüm ses görevlerinin bitmesini bekler"]
         MANUAL["Reports · Generate Report"] --> CONTROLLER["ReportController<br/>Manuel isteği doğrular"] --> QUEUE
         QUEUE --> ELIGIBLE{"Üretim için uygun mu?"}
         ELIGIBLE -->|"Hayır"| REJECT["İş atlanır"]
+    end
+
+    subgraph SWITCH["GPU model geçişi · başlangıç"]
+        RELEASE_GEMMA["ModelManager<br/>TranslateGemma 4B unload"]
+        CHECK_GEMMA{"Ollama /api/ps<br/>TranslateGemma bellekten çıktı mı?"}
+        RELEASE_GEMMA --> CHECK_GEMMA
+        CHECK_GEMMA -->|"Hayır / hata"| MODEL_FAILED["Model durumu failed"]
     end
 
     subgraph INPUT["Transkript bağlamı"]
@@ -253,7 +359,7 @@ flowchart TD
         ACTION --> DECISION["DecisionAgent<br/>Kararlar"] --> TOPIC["TopicAgent<br/>Konular"]
     end
 
-    LLM["Yerel Ollama<br/>Varsayılan qwen3:8b"]
+    LLM["Yerel Ollama · qwen3:8b<br/>İlk ajan çağrısında yüklenir"]
     RUNS[("SQLite · agent_runs<br/>Adım durumu ve sonuçları")]
     VALIDATE{"Dört analiz adımı tamamlandı mı?"}
     FAILED["Workflow failed / partial<br/>Rapor dosyaları oluşturulmaz"]
@@ -276,23 +382,49 @@ flowchart TD
         MD -.->|"Dosya içeriği"| API
     end
 
-    ELIGIBLE -->|"Evet"| WORKFLOW
+    subgraph RESTORE["GPU model geçişi · rapor sonu"]
+        RELEASE_QWEN["ReportTaskManager · finally<br/>ModelManager ile Qwen3 8B unload"]
+        CHECK_QWEN{"Qwen bellekten çıktı mı?"}
+        SHUTTING_DOWN{"Backend kapanıyor mu?"}
+        RELOAD_GEMMA["ModelPreloader<br/>TranslateGemma 4B preload ve warm-up"]
+        READY["Çeviri ready"]
+        STOPPED["Model yeniden yüklenmez"]
+        RELEASE_QWEN --> CHECK_QWEN
+        CHECK_QWEN -->|"Evet"| SHUTTING_DOWN
+        SHUTTING_DOWN -->|"Hayır"| RELOAD_GEMMA
+        SHUTTING_DOWN -->|"Evet"| STOPPED
+        RELOAD_GEMMA -->|"Başarılı"| READY
+    end
+
+    ELIGIBLE -->|"Evet"| RELEASE_GEMMA
+    CHECK_GEMMA -->|"Evet"| WORKFLOW
     CONTEXT --> ANALYSIS
     ANALYSIS -.->|"Yapılandırılmış model çağrıları"| LLM
     ANALYSIS -.->|"Her ajan çalışması"| RUNS
     ANALYSIS --> VALIDATE
     VALIDATE -->|"Hayır"| FAILED
     VALIDATE -->|"Evet"| BUILD
+    COMPLETE --> RELEASE_QWEN
+    FAILED --> RELEASE_QWEN
+    WORKFLOW -.->|"İş akışının herhangi bir aşamasında hata"| RELEASE_QWEN
+    CHECK_QWEN -->|"Hayır / hata"| MODEL_FAILED
+    RELOAD_GEMMA -->|"Hata"| MODEL_FAILED
 
     classDef component fill:#EAF3FC,stroke:#5C83A9,color:#193652
     classDef agent fill:#E8F5EE,stroke:#478368,color:#164734
     classDef data fill:#F1F3F6,stroke:#708092,color:#25374A
+    classDef translation fill:#E8F5EE,stroke:#478368,color:#164734
+    classDef agentModel fill:#EAF3FC,stroke:#5C83A9,color:#193652
+    classDef error fill:#FCE9E7,stroke:#B75D55,color:#702B25
     class STOP,QUEUE,MANUAL,CONTROLLER,WORKFLOW,ORCH,BUILDER,CONTEXT,TOOLS,SAVE,EXPORT,COMPLETE,API,VIEW component
-    class SUMMARY,ACTION,DECISION,TOPIC,BUILD,LLM agent
+    class SUMMARY,ACTION,DECISION,TOPIC,BUILD agent
     class SOURCE,RUNS,REPORTS,JSON,MD data
+    class RELEASE_GEMMA,RELOAD_GEMMA,READY translation
+    class LLM,RELEASE_QWEN agentModel
+    class MODEL_FAILED,FAILED error
 ```
 
-Otomatik ve manuel üretim aynı uygunluk kontrolünü kullanır. Rapor hazırlığı orijinal konuşma metinlerini kronolojik sırada parçalara böler. `AgentOrchestrator` ilk dört ajanı aşağıdaki sırayla çalıştırır. Bu ajanlar Ollama ile Pydantic şemalarına uyan çıktılar üretir ve kaynak transkript kimliklerini doğrular.
+Otomatik ve manuel üretim aynı uygunluk kontrolünü kullanır. Rapor görevi, `model_lifecycle_lock` kilidini alıp aktif toplantı ve açık WebSocket bağlantısı olmadığını doğruladıktan sonra TranslateGemma’yı boşaltır. `AgentOrchestrator`, orijinal konuşma metinlerini kronolojik sırada parçalara böler ve ilk dört ajanı aşağıdaki sırayla Qwen3 8B üzerinde çalıştırır. Bu ajanlar Ollama ile Pydantic şemalarına uyan çıktılar üretir ve kaynak transkript kimliklerini doğrular. Kilit, rapor sonundaki model boşaltma ve yeniden hazırlama işlemleri sonuçlanana kadar tutulur.
 
 | Ajan | Rapor akışındaki görevi |
 |---|---|
@@ -351,13 +483,14 @@ erDiagram
     }
 ```
 
-`settings` tek satırlı uygulama ayarıdır. Oturumlar kendi dil ve kayıt tercihlerini taşır. SQLite’a async SQLAlchemy ve `aiosqlite` üzerinden erişilir. Alembic şema sürümünü yönetir. Canlı ve dosya çevirisinde, transkript yazılmadan hemen önce oturum aktifliği ve kayıt izni aynı transaction içinde kontrol edilir. [ORM modelleri](backend/src/models/) · [Migration’lar](backend/migrations/) · [Transkript kayıt noktası](backend/src/controllers/transcript_controller.py)
+`settings` tek satırlı uygulama ayarıdır. `llm_model` alanı çeviri modelini (`translategemma:4b`) tutar. Qwen model seçimi `AgentConfig` içinde yönetilir. Oturumlar kendi dil ve kayıt tercihlerini taşır. SQLite’a async SQLAlchemy ve `aiosqlite` üzerinden erişilir. Alembic şema sürümünü yönetir. Canlı ve dosya çevirisinde, transkript yazılmadan hemen önce oturum aktifliği ve kayıt izni aynı transaction içinde kontrol edilir. [ORM modelleri](backend/src/models/) · [Migration’lar](backend/migrations/) · [Transkript kayıt noktası](backend/src/controllers/transcript_controller.py)
 
 | Yerel yol | İçerik |
 |---|---|
 | `data/database/localspeak.db` | Ayarlar, oturumlar, izinli transkriptler, rapor kayıtları ve analiz sonuçları |
 | `data/meetings/{session_id}/reports/{workflow_id}/` | `report.md` ve `report.json` |
-| `data/weights/` | Whisper ve Piper ağırlıkları |
+| `data/weights/whisper/medium/` | Faster Whisper Medium ağırlıkları |
+| `data/weights/tts/` | Piper ses modeli ağırlıkları |
 
 ### Depo yapısı
 
@@ -473,9 +606,10 @@ Demo, mikrofon sesini backend’e gönderir ve çevrilen WAV’ı yerel ses çı
 
 | Belirti | Kontrol |
 |---|---|
-| Model durumu `failed` | `docker compose logs --tail 100 backend` çıktısına bak. `data/weights` yollarını ve `.env` içindeki Ollama adresini doğrula. |
+| Model durumu `failed` | Backend loglarını, `data/weights` yollarını ve Ollama bağlantısını kontrol et. `ollama ps` ile çalışan modelleri gör. Sorunu giderdikten sonra toplantı yokken manuel preload ile yeniden dene. |
 | Backend Ollama’ya erişemiyor | Windows’ta `/api/tags` uç noktasının yanıt verdiğini ve hem `translategemma:4b` hem de `qwen3:8b` içerdiğini kontrol et. Container bağlantısını aşağıdaki komutla sına. |
 | Oturum başlatırken `409` | `/api/sessions/active` üzerinden mevcut oturumu kontrol et. Test için yalnızca kendi oturumunu kapat. |
+| Oturum başlatırken `503` | `/api/models/status` ve `/api/reports/generation-status` üzerinden model hazırlığını veya rapor işini kontrol et. TranslateGemma yeniden `ready` olduğunda tekrar dene. |
 | Meet paneli gelen sesi açamıyor | Meet sekmesindeyken paneli tarayıcının Meetlate simgesinden yeniden aç. Web arayüzünde aktif oturum olduğundan emin ol. |
 | Rapor görünmüyor | Oturum tamamlanmış ve kayıtlı transkript içermeli. Bekleyen işler için `/api/reports/generation-status`, hatalar için backend logları kullanılabilir. |
 | Migration sürümü belirsiz | `docker compose exec backend alembic current` ve `docker compose exec backend alembic heads` çıktılarını karşılaştır. |
