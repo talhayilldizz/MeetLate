@@ -5,6 +5,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.models.session import MeetingSession
 from src.models.settings import Settings
+from src.runtime.model_lifecycle import model_lifecycle_lock
+from src.runtime.model_manager import model_manager
+from src.runtime.task_cleanup import finish_before_cancel
 
 from src.schemas.pipeline_schema import PipelineRequest
 
@@ -30,6 +33,16 @@ class PipelineController:
     ):
 
         received_at = datetime.now(timezone.utc)
+        async with model_lifecycle_lock:
+            return await PipelineController._translate_locked(db, file, data, received_at)
+
+    @staticmethod
+    async def _translate_locked(
+        db: AsyncSession,
+        file: UploadFile,
+        data: PipelineRequest,
+        received_at: datetime
+    ):
 
         session = await db.get(
             MeetingSession,
@@ -100,11 +113,17 @@ class PipelineController:
 
         context.audio_bytes = audio_bytes
 
+        if not model_manager.is_ready_for(
+            context.stt_model, context.llm_model,
+            context.source_language, context.target_language
+        ):
+            raise HTTPException(status_code=503, detail="AI models are not ready")
+
         # Speech-to-Speech Pipeline
         try:
 
-            context, metrics = await SpeechToSpeechPipeline.run(
-                context
+            context, metrics = await finish_before_cancel(
+                SpeechToSpeechPipeline.run(context)
             )
 
         except FileNotFoundError as error:

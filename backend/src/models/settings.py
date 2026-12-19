@@ -2,6 +2,7 @@ from sqlalchemy import Column, Integer, Text, CheckConstraint
 
 from src.database.base import Base
 from src.core.config import REPORTS_DIR
+from src.core.config import DEFAULT_TRANSLATION_MODEL
 
 
 class Settings(Base):
@@ -20,7 +21,7 @@ class Settings(Base):
     virtual_mic_device = Column(Text, nullable=True)
 
     # AI models
-    llm_model = Column(Text, nullable=False, default="qwen3:8b")
+    llm_model = Column(Text, nullable=False, default=DEFAULT_TRANSLATION_MODEL)
     stt_model = Column(Text, nullable=False, default="small")
     tts_config_json = Column(Text, nullable=False, default="{}")
 

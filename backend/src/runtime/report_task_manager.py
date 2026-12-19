@@ -1,10 +1,16 @@
 import asyncio
 import logging
-from sqlalchemy import select
 from src.database.connection import AsyncSessionLocal
-from src.models.session import MeetingSession
+from src.models.settings import Settings
 from src.orchestrator.report_workflow import ReportWorkflow
 from src.reports.report_store import ReportStore
+from src.runtime.model_lifecycle import (
+    has_active_meeting,
+    report_model_slot,
+    translation_configuration
+)
+from src.runtime.model_manager import model_manager
+from src.runtime.task_cleanup import finish_before_cancel
 
 logger = logging.getLogger(__name__)
 
@@ -28,38 +34,29 @@ class ReportTaskManager:
     @staticmethod
     async def _has_active_meeting() -> bool:
         async with AsyncSessionLocal() as db:
-            active_session = await db.scalar(
-                select(MeetingSession.id)
-                .where(
-                    MeetingSession.status == "active"
-                )
-                .limit(1)
-            )
-
-        return active_session is not None
-
+            return await has_active_meeting(db)
 
     async def _run_report(
         self,
         session_id: int,
         manual: bool = False
     ) -> None:
-
         mode = "Manual" if manual else "Automatic"
 
         try:
-
-            async with self._execution_lock:
-
-                # Aktif toplantilara oncelik ver.
-                while await self._has_active_meeting():
-
-                    await asyncio.sleep(2)
-
+            async with (
+                self._execution_lock,
+                report_model_slot(self._has_active_meeting)
+            ):
                 async with AsyncSessionLocal() as db:
                     blocker = await ReportStore.get_generation_blocker(
                         db, session_id, manual=manual
                     )
+                    if blocker is None:
+                        settings = await db.get(Settings, 1)
+                        if settings is None:
+                            raise RuntimeError("Settings not found")
+                        configuration = translation_configuration(settings)
 
                 if blocker is not None:
                     logger.info(
@@ -78,10 +75,15 @@ class ReportTaskManager:
                 )
 
                 workflow = ReportWorkflow()
-
-                result = await workflow.run(
-                    session_id=session_id
+                await model_manager.begin_report(
+                    workflow.orchestrator.config.model
                 )
+                try:
+                    result = await workflow.run(session_id=session_id)
+                finally:
+                    await finish_before_cancel(model_manager.end_report())
+                    if not self._closing:
+                        await model_manager.prepare(**configuration, force=True)
 
                 logger.info(
                     "%s report completed | "
@@ -94,7 +96,6 @@ class ReportTaskManager:
                 )
 
         except asyncio.CancelledError:
-
             logger.info(
                 "%s report cancelled | Session: %s",
                 mode,
@@ -104,7 +105,6 @@ class ReportTaskManager:
             raise
 
         except Exception as error:
-
             logger.error(
                 "%s report failed | "
                 "Session: %s | Error: %s",

@@ -3,6 +3,7 @@ import logging
 from time import perf_counter
 from uuid import uuid4
 from collections.abc import Awaitable, Callable
+from src.runtime.task_cleanup import finish_before_cancel
 from src.audio.speech_buffer import SpeechSegment
 from src.pipelines.streaming_pipeline import StreamingPipeline
 
@@ -84,6 +85,7 @@ class StreamingQueue:
 
         audio_count = 0
         delivery_error = None
+        worker = asyncio.current_task()
 
         async def on_audio(
             index: int,
@@ -92,6 +94,10 @@ class StreamingQueue:
         ) -> None:
             nonlocal audio_count
             nonlocal delivery_error
+
+            # Finish in-flight inference without delivering late Early TTS audio.
+            if worker.cancelling():
+                return
 
             try:
                 await on_result({
@@ -114,7 +120,7 @@ class StreamingQueue:
 
         try:
             if early_tts:
-                result = await (
+                result = await finish_before_cancel(
                     self._pipeline.translate_segment_stream(
                         segment=segment,
                         on_audio=on_audio
@@ -129,7 +135,7 @@ class StreamingQueue:
                 )
 
             else:
-                result = await (
+                result = await finish_before_cancel(
                     self._pipeline.translate_segment(
                         segment
                     )

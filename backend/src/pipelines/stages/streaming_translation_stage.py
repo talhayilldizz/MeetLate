@@ -3,8 +3,9 @@ from contextlib import aclosing
 from time import perf_counter
 from collections.abc import Callable, Awaitable
 from src.audio.sentence_buffer import SentenceBuffer
-from src.engines.translation.qwen_engine import QwenEngine
+from src.engines.translation.translation_engine import TranslationEngine
 from src.engines.tts.piper_engine import PiperEngine
+from src.runtime.task_cleanup import finish_before_cancel
 from src.pipelines.context import PipelineContext
 
 
@@ -46,11 +47,11 @@ class StreamingTranslationStage:
 
             await queue.put(sentence)
 
-        # Qwen Streaming Producer
+        # Streaming translation producer
         async def producer():
             nonlocal translation_ms
 
-            stream = QwenEngine.translate_stream(
+            stream = TranslationEngine.translate_stream(
                 text=context.original_text,
                 source_language=context.input_language,
                 target_language=context.output_language,
@@ -89,12 +90,12 @@ class StreamingTranslationStage:
 
                 tts_start = perf_counter()
 
-                audio = await asyncio.to_thread(
+                audio = await finish_before_cancel(asyncio.to_thread(
                     PiperEngine.synthesize,
                     sentence,
                     context.output_language,
                     context.tts_speed
-                )
+                ))
 
                 tts_ms += (
                     perf_counter() - tts_start

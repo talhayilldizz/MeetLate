@@ -2,8 +2,13 @@ import json
 from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 from src.models.settings import Settings
-from src.schemas.settings_schema import SettingsResponse, SettingsUpdate
-from src.core.config import REPORTS_DIR
+from src.runtime.connection_manager import connection_manager
+from src.runtime.model_lifecycle import has_active_meeting, model_lifecycle_lock
+from src.schemas.settings_schema import SettingsUpdate
+from src.core.config import (
+    REPORTS_DIR,
+    DEFAULT_TRANSLATION_MODEL
+)
 
 class SettingsController:
     @staticmethod
@@ -23,9 +28,25 @@ class SettingsController:
         db: AsyncSession,
         data: SettingsUpdate
     ):
-        settings = await SettingsController.get_settings(db)
-
         update_data = data.model_dump(exclude_unset=True)
+        if {"llm_model", "stt_model"} & update_data.keys():
+            async with model_lifecycle_lock:
+                return await SettingsController._update(db, update_data)
+        return await SettingsController._update(db, update_data)
+
+    @staticmethod
+    async def _update(db: AsyncSession, update_data: dict):
+        settings = await SettingsController.get_settings(db)
+        if any(
+            key in update_data and update_data[key] != getattr(settings, key)
+            for key in ("llm_model", "stt_model")
+        ):
+            if connection_manager.has_connections or await has_active_meeting(db):
+                raise HTTPException(
+                    status_code=409, detail="Cannot change models during a meeting"
+                )
+            if "llm_model" in update_data and update_data["llm_model"] != DEFAULT_TRANSLATION_MODEL:
+                raise HTTPException(status_code=400, detail="Unsupported translation model")
 
         nullable_fields = {
             "microphone_device",
@@ -99,21 +120,17 @@ class SettingsController:
 
     @staticmethod
     async def reset_settings(db: AsyncSession):
-
-        settings = await SettingsController.get_settings(db)
-
-        settings.source_language = "tr"
-        settings.target_language = "en"
-        settings.microphone_device = None
-        settings.meeting_input_device = None
-        settings.speaker_device = None
-        settings.virtual_mic_device = None
-        settings.llm_model = "qwen3:8b"
-        settings.stt_model = "small"
-        settings.tts_config_json = "{}"
-        settings.output_directory = str(REPORTS_DIR)
-        settings.save_transcript = 0
-        settings.auto_generate_report = 0
-        await db.commit()
-        await db.refresh(settings)
-        return settings
+        return await SettingsController.update_settings(db, SettingsUpdate(
+            source_language="tr",
+            target_language="en",
+            microphone_device=None,
+            meeting_input_device=None,
+            speaker_device=None,
+            virtual_mic_device=None,
+            llm_model=DEFAULT_TRANSLATION_MODEL,
+            stt_model="small",
+            tts_config_json="{}",
+            output_directory=str(REPORTS_DIR),
+            save_transcript=0,
+            auto_generate_report=0
+        ))

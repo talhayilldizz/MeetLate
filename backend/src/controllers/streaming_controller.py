@@ -11,6 +11,7 @@ from src.models.session import MeetingSession
 from src.models.settings import Settings
 
 from src.runtime.model_manager import model_manager
+from src.runtime.model_lifecycle import model_lifecycle_lock
 from src.runtime.connection_manager import connection_manager
 
 from src.streaming.stream_session import StreamSession
@@ -38,10 +39,10 @@ class StreamingController:
 
             return
 
-        stop_event = connection_manager.register(
-            session_id,
-            direction
-        )
+        # Register before reading the session. A concurrent REST stop
+        # either sees our event or commits before we check the session.
+        async with model_lifecycle_lock:
+            stop_event = connection_manager.register(session_id, direction)
 
         if stop_event is None:
 

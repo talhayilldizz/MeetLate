@@ -10,12 +10,13 @@ from src.models.settings import Settings
 from src.schemas.sessions_schema import SessionCreate
 from src.runtime.model_manager import model_manager
 from src.runtime.connection_manager import connection_manager
+from src.runtime.model_lifecycle import model_lifecycle_lock
 
 
 class SessionController:
 
     @staticmethod
-    async def start_session(
+    async def _start_session_locked(
         db: AsyncSession,
         data: SessionCreate
     ):
@@ -112,6 +113,23 @@ class SessionController:
         await db.refresh(session)
 
         return session
+
+    @staticmethod
+    async def start_session(
+        db: AsyncSession,
+        data: SessionCreate
+    ):
+        if model_lifecycle_lock.locked():
+            raise HTTPException(
+                status_code=503,
+                detail="AI models are busy. Please try again."
+            )
+
+        async with model_lifecycle_lock:
+            return await SessionController._start_session_locked(
+                db=db,
+                data=data
+            )
 
     @staticmethod
     async def get_active_session(db: AsyncSession):

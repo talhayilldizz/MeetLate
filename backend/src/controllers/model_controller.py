@@ -1,11 +1,14 @@
 import logging
-
 from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
-
 from src.models.settings import Settings
 from src.runtime.model_manager import model_manager
-
+from src.runtime.connection_manager import connection_manager
+from src.runtime.model_lifecycle import (
+    has_active_meeting,
+    model_lifecycle_lock,
+    translation_configuration
+)
 
 logger = logging.getLogger(__name__)
 
@@ -18,7 +21,7 @@ class ModelController:
         return model_manager.get_status()
 
     @staticmethod
-    async def preload(
+    async def _preload_locked(
         db: AsyncSession,
         force: bool = False
     ):
@@ -31,23 +34,20 @@ class ModelController:
                 detail="Settings not found"
             )
 
-        stt_model = settings.stt_model
-        llm_model = settings.llm_model
-
-        source_language = settings.source_language
-        target_language = settings.target_language
-
+        configuration = translation_configuration(settings)
+        busy = connection_manager.has_connections or await has_active_meeting(db)
         await db.rollback()
 
-        try:
-
-            return await model_manager.prepare(
-                stt_model=stt_model,
-                llm_model=llm_model,
-                source_language=source_language,
-                target_language=target_language,
-                force=force
+        if busy:
+            if not force and model_manager.is_ready_for(**configuration):
+                return {**model_manager.get_status(), "cached": True}
+            raise HTTPException(
+                status_code=409,
+                detail="Cannot preload during a meeting or stream shutdown"
             )
+
+        try:
+            return await model_manager.prepare(**configuration, force=force)
 
         except FileNotFoundError as error:
 
@@ -73,3 +73,14 @@ class ModelController:
                 status_code=500,
                 detail="Model preparation failed"
             ) from error
+
+    @staticmethod
+    async def preload(
+        db: AsyncSession,
+        force: bool = False
+    ):
+        async with model_lifecycle_lock:
+            return await ModelController._preload_locked(
+                db=db,
+                force=force
+            )

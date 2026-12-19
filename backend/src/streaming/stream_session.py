@@ -8,6 +8,7 @@ from fastapi import WebSocket
 from src.pipelines.streaming_pipeline import StreamingPipeline
 from src.pipelines.streaming_queue import StreamingQueue
 
+from src.runtime.task_cleanup import finish_before_cancel
 from src.streaming.stream_protocol import StreamProtocol
 from src.streaming.result_handler import ResultHandler
 from src.streaming.audio_receiver import AudioReceiver
@@ -180,10 +181,8 @@ class StreamSession:
 
         finally:
 
-            await self._cleanup(
-                worker,
-                receiver,
-                stop_task
+            await finish_before_cancel(
+                self._cleanup(worker, receiver, stop_task)
             )
 
     async def run(self) -> None:

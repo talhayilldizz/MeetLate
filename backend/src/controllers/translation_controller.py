@@ -3,22 +3,15 @@ import httpx
 from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 from src.models.settings import Settings
+from src.runtime.model_lifecycle import model_lifecycle_lock
+from src.runtime.model_manager import model_manager
+from src.runtime.task_cleanup import finish_before_cancel
 from src.schemas.translation_schema import TranslationRequest
 from src.engines.translation.qwen_engine import QwenEngine
+from src.engines.translation.translation_engine import TranslationEngine
+from src.engines.translation.translategemma_engine import TranslateGemmaEngine
 
-LANGUAGES = {
-    "tr": "Turkish",
-    "en": "English",
-    "de": "German",
-    "fr": "French",
-    "es": "Spanish",
-    "it": "Italian",
-    "ru": "Russian",
-    "ar": "Arabic",
-    "zh": "Chinese",
-    "ja": "Japanese",
-    "ko": "Korean"
-}
+LANGUAGES = TranslateGemmaEngine.LANGUAGES
 
 class TranslationController:
     @staticmethod
@@ -26,6 +19,11 @@ class TranslationController:
         db: AsyncSession,
         data: TranslationRequest
     ):
+        async with model_lifecycle_lock:
+            return await TranslationController._translate_locked(db, data)
+
+    @staticmethod
+    async def _translate_locked(db: AsyncSession, data: TranslationRequest):
         settings = await db.get(Settings, 1)
         if settings is None:
             raise HTTPException(
@@ -53,14 +51,19 @@ class TranslationController:
             )
 
         await db.rollback()
+        if not model_manager.is_translation_ready(model):
+            raise HTTPException(status_code=503, detail="Translation model is not ready")
+
         start_time = perf_counter()
 
         try:
-            translated_text = await QwenEngine.translate(
-                text = data.text,
-                source_language=LANGUAGES[source],
-                target_language=LANGUAGES[target],
-                model=model
+            translated_text = await finish_before_cancel(
+                TranslationEngine.translate(
+                    text=data.text,
+                    source_language=source,
+                    target_language=target,
+                    model=model
+                )
             )
 
         except httpx.TimeoutException:
@@ -87,7 +90,7 @@ class TranslationController:
                 detail="Ollama returned an error"
             )
         
-        except (httpx.RequestError, ValueError, KeyError, TypeError):
+        except (httpx.RequestError, ValueError, KeyError, TypeError, RuntimeError):
             raise HTTPException(
                 status_code=502,
                 detail="Translation engine failed"

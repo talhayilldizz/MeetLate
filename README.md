@@ -27,7 +27,7 @@ git clone https://github.com/talhayilldizz/meet-translate-local.git
 Set-Location meet-translate-local
 ```
 
-### 2. Ollama ve Qwen’i hazırla
+### 2. Ollama, TranslateGemma ve Qwen’i hazırla
 
 Ollama’yı kur. Yerel çalışma için `OLLAMA_NO_CLOUD` değerini sunucuyu başlatacağın terminalde ayarla. Aşağıdaki yöntemi kullanacaksan önce görev çubuğundan çalışan Ollama uygulamasını kapat ve sunucu terminalini açık bırak.
 
@@ -36,14 +36,15 @@ $env:OLLAMA_NO_CLOUD = "1"
 ollama serve
 ```
 
-Ayrı bir PowerShell terminalinde modeli indir ve yerel API’de göründüğünü kontrol et.
+Ayrı bir PowerShell terminalinde iki modeli indir ve yerel API’de göründüklerini kontrol et.
 
 ```powershell
+ollama pull translategemma:4b
 ollama pull qwen3:8b
 Invoke-RestMethod http://127.0.0.1:11434/api/tags
 ```
 
-Model ve kurulum ayrıntıları için [Qwen3 8B](https://ollama.com/library/qwen3:8b) ve [Ollama Windows dokümantasyonu](https://docs.ollama.com/windows).
+Model ve kurulum ayrıntıları için [TranslateGemma 4B](https://ollama.com/library/translategemma:4b), [Qwen3 8B](https://ollama.com/library/qwen3:8b) ve [Ollama Windows dokümantasyonu](https://docs.ollama.com/windows).
 
 ### 3. Ortam değişkenlerini ayarla
 
@@ -147,7 +148,7 @@ flowchart LR
 
     DB[("SQLite")]
     FILES["JSON ve Markdown"]
-    OLLAMA["Windows · Ollama / Qwen"]
+    OLLAMA["Windows · Ollama<br/>TranslateGemma veya Qwen"]
 
     UI -->|"REST · Vite proxy"| API
     MEET <-->|"WebRTC ve sekme sesi"| EXT
@@ -187,7 +188,7 @@ sequenceDiagram
     loop Her yön kendi kuyruğunda
         EXT->>API: PCM16 kareleri ve sessizlik
         API->>PIPE: Silero VAD ile belirlenen konuşma segmenti
-        PIPE->>PIPE: Faster Whisper → Qwen → Piper
+        PIPE->>PIPE: Faster Whisper → TranslateGemma → Piper
         opt Early TTS
             loop Her çevrilen cümle için
                 PIPE-->>API: Cümle WAV parçası
@@ -209,10 +210,19 @@ sequenceDiagram
 ```
 
 - Her yönde bağımsız konuşma algılama durumu, üç bekleyen segment kapasiteli FIFO kuyruk ve oynatma hattı bulunur. Backend’de `queue_full` bir konuşma segmentinin kuyruğa alınamadığını bildirir. Eklentinin oynatma kuyruğu da kapasitesine ulaştığında atlanan çeviriyi panelde gösterir.
-- Faster Whisper konuşmayı metne dönüştürür, yerel Ollama/Qwen metni çevirir, Piper hedef dilde sesi üretir. Dosya çevirisi de aynı model aşamalarından geçer.
+- Faster Whisper konuşmayı metne dönüştürür, yerel TranslateGemma metni çevirir, Piper hedef dilde sesi üretir. Dosya çevirisi de aynı model aşamalarından geçer.
 - Gelen çeviri, yakalanan Meet sekmesinin dışındaki offscreen ses bağlamında oynatılır. Giden çeviriyi durdurduktan sonra fiziksel mikrofona dönüş panelden açık bir kullanıcı eylemi gerektirir.
 
 [Ses oturumu](backend/src/streaming/stream_session.py) · [Çeviri hattı](backend/src/pipelines/speech_to_speech_pipeline.py) · [Eklenti ses katmanı](browser_extension/README.md#ses-ve-oturum)
+
+### GPU model yaşam döngüsü
+
+- **Açılış ve çeviri.** Backend, önceki çalışmadan kalan `qwen3:8b` varsa boşaltır. Whisper ve Piper’ı CPU’da, `translategemma:4b` modelini Ollama’da iki yön için hazırlar. `settings.llm_model` çeviri modelidir. Açılışta bu alandaki eski `qwen3:8b` varsayılanı `translategemma:4b` olarak güncellenir. Diğer ayarlar korunur. Ajanlar modeli [AgentConfig](backend/src/agents/agent_config.py) üzerinden seçer.
+- **Rapor.** Otomatik ve manuel işler aktif toplantının bitmesini ve her iki yöndeki WebSocket görevlerinin sonlanmasını bekler. İptal durumunda devam eden inference tamamlanana kadar bağlantı kaydı korunur. Uygunluk kontrolünden sonra TranslateGemma boşaltılır. Ajanlar ilk çağrıda `qwen3:8b` yükler. Rapor başarılı olsa da hata verse de Qwen boşaltılır. Uygulama kapanmıyorsa çeviri tekrar hazırlanır.
+- **Eş zamanlılık.** Tek backend sürecinde `model_lifecycle_lock` raporu, oturum başlangıcını, WebSocket kaydını, manuel hazırlığı ve REST çevirilerini koordine eder. Canlı sesin iki yönü paralel çalışır. Geçiş sırasında oturum başlangıcı `503` dönebilir. Aktif toplantı veya kapanan bağlantı varken zorunlu preload ve model değişikliği `409` döner. Hazır ayarlarla normal preload önbellekten yanıt verebilir.
+- **Doğrulama.** Backend, [Ollama boşaltma isteğinden](https://docs.ollama.com/faq) sonra modelin [çalışan modeller listesinden](https://docs.ollama.com/api/ps) çıktığını doğrular. Boşaltma veya hazırlık başarısızsa durum `failed` olur. Sorunu giderdikten sonra toplantı yokken `POST /api/models/preload?force=true` ile yeniden dene. `ollama ps` ile yüklenen modeli kontrol edebilirsin. Aynı Ollama sunucusuna dışarıdan yapılan çağrılar bu kilide katılmaz.
+
+Bu sürümde çeviri için yalnızca `translategemma:4b` desteklenir. Eski bir özel model ayarı korunmuşsa toplantı yokken `PATCH /api/settings` ile `{"llm_model":"translategemma:4b"}` gönderip preload işlemini tekrarla. Backend yeniden başladığında SQLite’ta aktif oturum varsa otomatik hazırlık da engellenir. Oturumu kontrol et ve tamamlandıktan sonra manuel hazırlığı çalıştır. Çeviri hazır olana kadar REST çeviri istekleri `503` dönebilir.
 
 ### Toplantı sonrası rapor
 
@@ -223,7 +233,7 @@ flowchart TD
     subgraph REQUEST["Rapor isteği ve zamanlama"]
         STOP["End meeting<br/>Oturum tamamlandı"] --> AUTO{"Otomatik rapor ve kayıt açık mı?"}
         AUTO -->|"Hayır"| SKIP["Otomatik iş planlanmaz"]
-        AUTO -->|"Evet"| QUEUE["ReportTaskManager<br/>Aktif toplantı varsa bekler"]
+        AUTO -->|"Evet"| QUEUE["ReportTaskManager<br/>Toplantının ve ses görevlerinin bitmesini bekler"]
         MANUAL["Reports · Generate Report"] --> CONTROLLER["ReportController<br/>Manuel isteği doğrular"] --> QUEUE
         QUEUE --> ELIGIBLE{"Üretim için uygun mu?"}
         ELIGIBLE -->|"Hayır"| REJECT["İş atlanır"]
@@ -378,6 +388,7 @@ Base URL `http://127.0.0.1:8000`. Tam REST sözleşmesi için [Swagger](http://1
 | Oturum başlatma ve kapatma | `POST /api/sessions/start` · `POST /api/sessions/{id}/stop` |
 | Oturumları okuma | `GET /api/sessions` · `GET /api/sessions/active` · `GET /api/sessions/{id}` |
 | Transkript | `GET /api/transcripts/session/{id}` |
+| Metin çevirisi | `POST /api/translation` |
 | Multipart ses dosyası çevirisi | `POST /api/pipeline/translate-audio` |
 | Canlı ses | `WS /api/streaming/{session_id}/{direction}` |
 | Rapor üretimi ve bekleyen işler | `POST /api/reports/session/{session_id}/generate` · `GET /api/reports/generation-status` |
@@ -414,6 +425,14 @@ node --test "browser_extension/tests/*.test.*"
 ```
 
 [İki katılımcılı gerçek görüşme testinde](browser_extension/README.md) tarayıcı sürümünü, iki yönün sonucunu ve mute, yeniden katılma, cihaz değiştirme davranışlarını kaydet.
+
+### Backend model yaşam döngüsü testleri
+
+Bu komut çalışan backend konteynerinde bellek içi SQLite veritabanı ve sahte model yanıtları kullanır. Aktif test oturumu veya GPU gerektirmez.
+
+```powershell
+docker compose exec -T backend python -m unittest discover -v -s tests
+```
 
 ### Backend entegrasyon testleri
 
@@ -455,7 +474,7 @@ Demo, mikrofon sesini backend’e gönderir ve çevrilen WAV’ı yerel ses çı
 | Belirti | Kontrol |
 |---|---|
 | Model durumu `failed` | `docker compose logs --tail 100 backend` çıktısına bak. `data/weights` yollarını ve `.env` içindeki Ollama adresini doğrula. |
-| Backend Ollama’ya erişemiyor | Windows’ta `/api/tags` uç noktasının yanıt verdiğini ve `qwen3:8b` içerdiğini kontrol et. Container bağlantısını aşağıdaki komutla sına. |
+| Backend Ollama’ya erişemiyor | Windows’ta `/api/tags` uç noktasının yanıt verdiğini ve hem `translategemma:4b` hem de `qwen3:8b` içerdiğini kontrol et. Container bağlantısını aşağıdaki komutla sına. |
 | Oturum başlatırken `409` | `/api/sessions/active` üzerinden mevcut oturumu kontrol et. Test için yalnızca kendi oturumunu kapat. |
 | Meet paneli gelen sesi açamıyor | Meet sekmesindeyken paneli tarayıcının Meetlate simgesinden yeniden aç. Web arayüzünde aktif oturum olduğundan emin ol. |
 | Rapor görünmüyor | Oturum tamamlanmış ve kayıtlı transkript içermeli. Bekleyen işler için `/api/reports/generation-status`, hatalar için backend logları kullanılabilir. |
