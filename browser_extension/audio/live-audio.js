@@ -1,4 +1,7 @@
 (() => {
+  // The background worker grants at most six outstanding WAVs in Early TTS mode.
+  const playbackCapacity = 6;
+
   class LiveAudio {
     constructor(output = "meeting") {
       this.context = new AudioContext();
@@ -13,6 +16,7 @@
       }
       this.inputs = new Map();
       this.queue = [];
+      this.playing = false;
       this.closed = false;
     }
 
@@ -80,30 +84,60 @@
     }
 
     enqueue(wav, onEnd, onFailure) {
-      if (this.closed || this.queue.length >= 3) return false;
-      this.queue.push(wav);
-      if (this.queue.length === 1) void this.playNext(onEnd, onFailure);
+      if (this.closed || this.queue.length >= playbackCapacity) return false;
+      this.queue.push({ wav, onEnd, onFailure });
+      if (this.queue.length === 2) this.prepareWav(this.queue[1]);
+      void this.playNext();
       return true;
     }
 
-    async playNext(onEnd, onFailure) {
-      if (!this.queue.length || this.closed) return;
+    prepareWav(entry) {
+      if (!entry.decoded) {
+        // Resolve failures here so a prefetched WAV cannot reject before its turn.
+        entry.decoded = this.decodeWav(entry.wav);
+        entry.wav = undefined;
+      }
+      return entry.decoded;
+    }
+
+    async decodeWav(wav) {
       try {
-        const buffer = await this.context.decodeAudioData(this.queue[0]);
+        return await this.context.decodeAudioData(wav);
+      } catch {
+        return null;
+      }
+    }
+
+    async playNext() {
+      if (this.playing || !this.queue.length || this.closed) return;
+      this.playing = true;
+      const entry = this.queue[0];
+      try {
+        const buffer = await this.prepareWav(entry);
         if (this.closed) return;
-        this.player = this.context.createBufferSource();
-        this.player.buffer = buffer;
-        this.player.connect(this.destination);
-        this.player.onended = () => {
-          this.player.disconnect();
+        if (!buffer) throw new Error("WAV decode failed");
+        const player = this.player = this.context.createBufferSource();
+        player.buffer = buffer;
+        player.connect(this.destination);
+        player.onended = () => {
+          if (this.closed || this.player !== player) return;
+          player.disconnect();
           this.player = undefined;
           this.queue.shift();
-          onEnd();
-          void this.playNext(onEnd, onFailure);
+          try {
+            entry.onEnd();
+          } catch {
+            if (!this.closed) entry.onFailure("Ses oynatma bağlantısı kesildi.");
+            return;
+          }
+          this.playing = false;
+          void this.playNext();
         };
-        this.player.start();
+        player.start();
+        // Decode at most one WAV ahead, so sentence chunks can follow with less delay.
+        if (this.queue.length > 1) this.prepareWav(this.queue[1]);
       } catch {
-        if (!this.closed) onFailure("Çevirinin WAV sesi açılamadı.");
+        if (!this.closed) entry.onFailure("Çevirinin WAV sesi açılamadı.");
       }
     }
 
@@ -115,10 +149,13 @@
         this.track.stop();
       }
       this.queue.length = 0;
+      this.playing = false;
       if (this.player) {
         this.player.onended = null;
-        this.player.stop();
+        // A source whose start() failed may reject stop(). Always release its graph.
+        try { this.player.stop(); } catch {}
         this.player.disconnect();
+        this.player = undefined;
       }
       if (this.capture) {
         this.capture.onprocessorerror = null;

@@ -3,8 +3,9 @@ import { StreamProtocol } from "./stream-protocol.mjs";
 const { frameBytes, encode, decode } = globalThis.MeetlateAudioPayload;
 const backend = "http://127.0.0.1:8000";
 const meetRoom = /^https:\/\/meet\.google\.com\/[a-z]{3}-[a-z]{4}-[a-z]{3}\/?(?:[?#]|$)/;
-const playerCapacity = 3;
-const waitingAudioCapacity = 5;
+const legacyPlayback = { player: 3, waiting: 5 };
+// Match LiveAudio's playback capacity; Early TTS produces several WAVs per segment.
+const earlyPlayback = { player: 6, waiting: 10 };
 let activeMeeting;
 let openingAudioDocument;
 
@@ -62,6 +63,8 @@ function finish(run, message = "Canlı çeviri durduruldu.") {
   if (run.phase === "closed") return;
   run.phase = "closed";
   run.waitingWav.length = 0;
+  run.pendingWav = 0;
+  run.protocol = undefined;
   clearTimeout(run.deadline);
   clearInterval(run.watchdog);
   run.socket?.close();
@@ -80,6 +83,7 @@ function drain(run) {
   }
   run.phase = "draining";
   run.waitingWav.length = 0;
+  run.pendingWav = 0;
   clearInterval(run.watchdog);
   run.capturePort?.disconnect();
   run.socket.send("stop");
@@ -93,6 +97,7 @@ function relayBackend(run, data) {
     switch (event.type) {
       case "stream_ready":
         clearTimeout(run.deadline);
+        if (event.early_tts) run.playback = earlyPlayback;
         run.phase = "ready";
         run.lastFrame = performance.now();
         run.frameCredit = 12;
@@ -105,18 +110,22 @@ function relayBackend(run, data) {
       case "speech_start":
       case "speech_end":
       case "speech_discarded":
-      case "translation_failed":
       case "queue_full":
         if (run.phase === "ready") send(run, { type: event.type });
         break;
+      case "translation_audio_chunk":
+        run.playback = earlyPlayback;
+        fillPlayer(run);
+        break;
+      case "translation_failed":
       case "translation_completed":
-        if (run.phase === "ready" && run.direction === "incoming") send(run, { type: event.type });
+        if (run.phase === "ready") send(run, event);
         break;
       case "wav":
         if (run.phase !== "ready") break;
-        if (run.pendingWav < playerCapacity) {
+        if (run.pendingWav < run.playback.player) {
           deliverWav(run, event.buffer);
-        } else if (run.waitingWav.length < waitingAudioCapacity) {
+        } else if (run.waitingWav.length < run.playback.waiting) {
           run.waitingWav.push(event.buffer);
         } else {
           send(run, { type: "playback_queue_full" });
@@ -147,12 +156,18 @@ function acknowledgePlayback(run, type) {
   run.pendingWav--;
   if (run.phase !== "ready") return;
   if (type === "playback_dropped") send(run, { type: "playback_queue_full" });
-  if (run.waitingWav.length) deliverWav(run, run.waitingWav.shift());
+  fillPlayer(run);
+}
+
+function fillPlayer(run) {
+  while (run.phase === "ready" && run.waitingWav.length && run.pendingWav < run.playback.player) {
+    deliverWav(run, run.waitingWav.shift());
+  }
 }
 
 function openSocket(run) {
   const { sessionId } = run.meeting;
-  const socket = new WebSocket(`ws://127.0.0.1:8000/api/streaming/${sessionId}/${run.direction}`);
+  const socket = new WebSocket(`ws://127.0.0.1:8000/api/streaming/${sessionId}/${run.direction}?early_tts=1`);
   run.socket = socket;
   run.protocol = new StreamProtocol(sessionId, run.direction);
   socket.binaryType = "arraybuffer";
@@ -272,7 +287,8 @@ chrome.runtime.onConnect.addListener((port) => {
       const meeting = activeMeeting ??= {
         tabId, documentId: sender.documentId, room, runs: new Map(),
       };
-      run = { port, direction, meeting, connected: true, phase: "starting", pendingWav: 0, waitingWav: [] };
+      run = { port, direction, meeting, connected: true, phase: "starting", playback: legacyPlayback,
+        pendingWav: 0, waitingWav: [] };
       meeting.runs.set(direction, run);
       meeting.opening ??= findActiveSession();
       void start(run);

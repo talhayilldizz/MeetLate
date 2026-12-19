@@ -114,7 +114,13 @@
           send("wav", { runId: current.id, wav }, [wav]);
         }
         if (message.type === "translation_failed" || message.type === "speech_discarded") {
-          notice = "Bir konuşma bölümü çevrilemedi.";
+          notice = message.partial_audio === true
+            ? "Bir konuşma bölümü kısmen çevrildi. Çeviri devam ediyor."
+            : "Bir konuşma bölümü çevrilemedi.";
+          render();
+        }
+        if (message.type === "translation_completed" && message.transcript_error) {
+          notice = "Çeviri tamamlandı ancak konuşma dökümü kaydedilemedi.";
           render();
         }
         if (message.type === "queue_full") {
@@ -124,7 +130,7 @@
         if (message.type === "playback_queue_full") {
           const label = direction === "incoming" ? "Gelen" : "Giden";
           const dropped = ++current.droppedAudio[direction];
-          notice = `${label} ses kuyruğu doldu. Atlanan çeviri: ${dropped}. Çeviri devam ediyor.`;
+          notice = `${label} ses kuyruğu doldu. Atlanan ses parçası: ${dropped}. Çeviri devam ediyor.`;
           render();
         }
       });
