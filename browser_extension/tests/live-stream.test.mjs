@@ -68,7 +68,7 @@ test("waits for matching stream_ready and pairs translation JSON with the follow
   const protocol = new StreamProtocol(sessionId);
   assert.throws(() => protocol.read(JSON.stringify(translated)), /PCM/);
   assert.deepEqual(protocol.read(ready), { type: "stream_ready" });
-  assert.deepEqual(protocol.read(JSON.stringify(translated)), { type: "translation_completed" });
+  assert.deepEqual(protocol.read(JSON.stringify(translated)), translated);
   assert.deepEqual(protocol.read(wav), { type: "wav", buffer: wav });
   assert.deepEqual(protocol.read(JSON.stringify({ type: "queue_full" })), { type: "queue_full" });
   assert.deepEqual(protocol.read(JSON.stringify({ type: "stream_end" })), { type: "stream_end" });
@@ -95,6 +95,84 @@ test("incoming validates its own direction and rejects outgoing WAV metadata", (
   assert.deepEqual(protocol.read(JSON.stringify(reverseReady)), { type: "stream_ready" });
   assert.throws(() => protocol.read(JSON.stringify(translated)), /eşleşmiyor/);
   protocol.read(JSON.stringify({ ...translated, direction: "incoming" }));
+  assert.deepEqual(protocol.read(wav), { type: "wav", buffer: wav });
+});
+
+function earlyProtocol(direction = "outgoing") {
+  const protocol = new StreamProtocol(sessionId, direction);
+  const event = { ...JSON.parse(ready), direction, early_tts: true };
+  assert.deepEqual(protocol.read(JSON.stringify(event)), { type: "stream_ready", early_tts: true });
+  return protocol;
+}
+
+const chunk = { ...translated, type: "translation_audio_chunk", segment_id: "segment-a", chunk_index: 1 };
+
+test("pairs Early TTS chunks immediately and returns metadata-only completion in both directions", () => {
+  for (const direction of ["incoming", "outgoing"]) {
+    const protocol = earlyProtocol(direction);
+    const metadata = { ...chunk, direction };
+    for (const chunk_index of [1, 2, 3]) {
+      const event = { ...metadata, chunk_index };
+      assert.deepEqual(protocol.read(JSON.stringify(event)), event);
+      assert.deepEqual(protocol.read(wav), { type: "wav", buffer: wav, segmentId: "segment-a", chunkIndex: chunk_index });
+    }
+    const result = { type: "translation_completed", session_id: sessionId, direction,
+      segment_id: "segment-a", audio_count: 3, original_text: "Merhaba", translated_text: "Hello", transcript_id: 7 };
+    assert.deepEqual(protocol.read(JSON.stringify(result)), result);
+    assert.throws(() => protocol.read(wav), /beklenmeyen/);
+    assert.throws(() => protocol.read(JSON.stringify(metadata)), /eşleşmiyor/);
+    assert.throws(() => protocol.read(JSON.stringify(result)), /eşleşmiyor/);
+    assert.deepEqual(protocol.read(JSON.stringify({ ...metadata, segment_id: "segment-b" })).chunk_index, 1);
+    assert.equal(protocol.read(wav).segmentId, "segment-b");
+  }
+});
+
+test("validates Early TTS chunk metadata, binary pairing and sequence", () => {
+  for (const fields of [
+    { session_id: 99 }, { direction: "incoming" }, { segment_id: null }, { segment_id: " " },
+    { segment_id: "x".repeat(129) }, { chunk_index: 0 }, { chunk_index: -1 }, { chunk_index: 1.1 },
+    { chunk_index: "1" }, { chunk_index: 2 }, { audio_size: undefined }, { audio_size: 43 },
+    { audio_size: 4 * 1024 * 1024 + 1 }, { audio_format: "mp3" }, { audio_format: undefined },
+  ]) {
+    assert.throws(() => earlyProtocol().read(JSON.stringify({ ...chunk, ...fields })), /geçersiz|eşleşmiyor/);
+  }
+  const protocol = earlyProtocol();
+  protocol.read(JSON.stringify(chunk));
+  assert.throws(() => protocol.read(JSON.stringify({ type: "speech_end" })), /boyutta/);
+  assert.throws(() => protocol.read(wav.slice(0, -1)), /boyutta/);
+  assert.throws(() => protocol.read(new ArrayBuffer(44)), /boyutta/);
+  protocol.read(wav);
+  for (const fields of [{ chunk_index: 1 }, { chunk_index: 3 }, { segment_id: "segment-b", chunk_index: 1 }]) {
+    assert.throws(() => protocol.read(JSON.stringify({ ...chunk, ...fields })), /eşleşmiyor/);
+  }
+  protocol.read(JSON.stringify({ ...chunk, chunk_index: 2 }));
+  protocol.read(wav);
+  assert.throws(() => protocol.read(JSON.stringify({ ...translated, segment_id: "segment-a" })), /beklenmeyen WAV/);
+});
+
+test("partial translation failure ends only its segment and does not permit its audio to replay", () => {
+  const protocol = earlyProtocol();
+  protocol.read(JSON.stringify(chunk));
+  protocol.read(wav);
+  const failure = { type: "translation_failed", direction: "outgoing", segment_id: "segment-a", audio_count: 1, partial_audio: true };
+  assert.throws(() => protocol.read(JSON.stringify({ ...failure, audio_count: 2 })), /eşleşmiyor/);
+  assert.deepEqual(protocol.read(JSON.stringify(failure)), failure);
+  assert.throws(() => protocol.read(JSON.stringify(chunk)), /eşleşmiyor/);
+  assert.throws(() => protocol.read(JSON.stringify(failure)), /eşleşmiyor/);
+  const emptyFailure = { ...failure, segment_id: "segment-b", audio_count: 0, partial_audio: false };
+  assert.deepEqual(protocol.read(JSON.stringify(emptyFailure)), emptyFailure);
+  assert.throws(() => protocol.read(JSON.stringify({ ...chunk, segment_id: "segment-b" })), /eşleşmiyor/);
+  protocol.read(JSON.stringify({ ...chunk, segment_id: "segment-c" }));
+  assert.equal(protocol.read(wav).segmentId, "segment-c");
+});
+
+test("legacy completion may contain metadata only and old failures can omit segment identifiers", () => {
+  const protocol = new StreamProtocol(sessionId);
+  protocol.read(ready);
+  const result = { type: "translation_completed", session_id: sessionId, direction: "outgoing", transcript_id: null };
+  assert.deepEqual(protocol.read(JSON.stringify(result)), result);
+  assert.deepEqual(protocol.read(JSON.stringify({ type: "translation_failed" })), { type: "translation_failed" });
+  assert.deepEqual(protocol.read(JSON.stringify(translated)), translated);
   assert.deepEqual(protocol.read(wav), { type: "wav", buffer: wav });
 });
 test("incoming diagnostics distinguish absent frames, silence and signed PCM signal", () => {

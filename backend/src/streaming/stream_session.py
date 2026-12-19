@@ -37,9 +37,10 @@ class StreamSession:
         self._session_id = session_id
         self._direction = direction
         self._stop_event = stop_event
-
+        self._early_tts = (
+            websocket.query_params.get("early_tts") == "1"
+        )
         self._send_lock = asyncio.Lock()
-
         self._pipeline = StreamingPipeline(
             session_id=session_id,
             direction=direction,
@@ -49,24 +50,20 @@ class StreamSession:
             llm_model=llm_model,
             save_transcript=save_transcript
         )
-
         self._queue = StreamingQueue(
             pipeline=self._pipeline,
             max_size=self.QUEUE_SIZE
         )
-
         self._protocol = StreamProtocol(
             websocket=websocket,
             send_lock=self._send_lock
         )
-
         self._result_handler = ResultHandler(
             protocol=self._protocol,
             session_id=session_id,
             direction=direction,
             save_transcript=save_transcript
         )
-
         self._audio_receiver = AudioReceiver(
             websocket=websocket,
             protocol=self._protocol,
@@ -85,14 +82,14 @@ class StreamSession:
         )
 
     async def _send_ready(self) -> None:
-
         await self._protocol.send_event({
             "type": "stream_ready",
             "session_id": self._session_id,
             "direction": self._direction,
             "sample_rate": 16000,
             "channels": 1,
-            "frame_bytes": AudioReceiver.FRAME_BYTES
+            "frame_bytes": AudioReceiver.FRAME_BYTES,
+            "early_tts": self._early_tts
         })
 
     async def _handle_meeting_end(
@@ -100,12 +97,9 @@ class StreamSession:
         worker: asyncio.Task,
         receiver: asyncio.Task
     ) -> None:
-
         async with self._send_lock:
-
             worker.cancel()
             receiver.cancel()
-
             await self._websocket.send_json({
                 "type": "stream_end",
                 "reason": "meeting_ended"
@@ -114,7 +108,6 @@ class StreamSession:
             await self._websocket.close(code=1000)
 
     async def _handle_client_stop(self) -> None:
-
         await self._protocol.send_event({
             "type": "stream_end",
             "reason": "client_stopped"
@@ -136,9 +129,11 @@ class StreamSession:
         )
 
     async def _run_tasks(self) -> None:
-
         worker = asyncio.create_task(
-            self._queue.run(self._on_result)
+            self._queue.run(
+                self._on_result,
+                early_tts=self._early_tts
+            )
         )
 
         receiver = asyncio.create_task(

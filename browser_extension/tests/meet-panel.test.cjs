@@ -78,7 +78,13 @@ test("the panel starts and stops both directions with one button", () => {
   assert.equal(action.textContent, "Çeviriyi durdur");
   incoming.onMessage.emit({ type: "playback_queue_full" });
   incoming.onMessage.emit({ type: "playback_queue_full" });
-  assert.ok(body.find((node) => /Atlanan çeviri: 2/.test(node.textContent)));
+  assert.ok(body.find((node) => /Atlanan ses parçası: 2/.test(node.textContent)));
+  outgoing.onMessage.emit({ type: "translation_failed", partial_audio: true });
+  assert.ok(body.find((node) => /kısmen çevrildi/.test(node.textContent)));
+  incoming.onMessage.emit({ type: "translation_completed", transcript_id: 12 });
+  assert.equal(messages.at(-1).type, "start");
+  outgoing.onMessage.emit({ type: "translation_completed", transcript_error: "Transcript could not be saved" });
+  assert.ok(body.find((node) => /konuşma dökümü kaydedilemedi/.test(node.textContent)));
   assert.equal(action.textContent, "Çeviriyi durdur");
   action.click();
   assert.equal(incoming.sent.at(-1).type, "stop");

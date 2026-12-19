@@ -182,18 +182,27 @@ sequenceDiagram
     API-->>UI: Aktif oturum ve session_id
     EXT->>API: GET /api/sessions/active
     API-->>EXT: Aynı session_id
-    EXT->>API: outgoing ve incoming WebSocket bağlantıları
+    EXT->>API: outgoing ve incoming WebSocket bağlantıları (?early_tts=1)
     API-->>EXT: Her bağlantıya stream_ready
     loop Her yön kendi kuyruğunda
         EXT->>API: PCM16 kareleri ve sessizlik
         API->>PIPE: Silero VAD ile belirlenen konuşma segmenti
         PIPE->>PIPE: Faster Whisper → Qwen → Piper
-        PIPE-->>API: Metinler, WAV ve süreler
+        opt Early TTS
+            loop Her çevrilen cümle için
+                PIPE-->>API: Cümle WAV parçası
+                API-->>EXT: translation_audio_chunk JSON
+                API-->>EXT: İlişkili binary WAV
+            end
+        end
+        PIPE-->>API: Metinler ve süreler
         opt Transkript kaydı açık
             API->>API: Oturum ve izin kontrolü, SQLite kaydı
         end
         API-->>EXT: translation_completed JSON
-        API-->>EXT: Varsa ilişkili binary WAV
+        opt Eski WebSocket protokolü
+            API-->>EXT: Varsa ilişkili binary WAV
+        end
     end
     UI->>API: POST /api/sessions/{id}/stop
     API-->>EXT: stream_end / meeting_ended
@@ -378,7 +387,9 @@ Base URL `http://127.0.0.1:8000`. Tam REST sözleşmesi için [Swagger](http://1
 
 - İki yön aynı `session_id` değerini kullanır. Her yönde bir istemci bağlanabilir. `outgoing` kaynak → hedef, `incoming` hedef → kaynak yönündedir.
 - `stream_ready` olayını bekle. Girdi **16.000 Hz, mono, signed PCM16 little-endian** binary karelerinden oluşur. Bir kare **512 örnek, 1.024 bayt, 32 ms**. Sessizlik kareleri de gönderilir.
-- `translation_completed` JSON’u metinleri, ölçümleri, zamanları ve varsa `transcript_id` değerini taşır. `audio_size` ve `audio_format: "wav"` alanları varsa bir sonraki mesaj aynı sonuca ait binary WAV’dır. Boyut eşleşmesini doğrula, oynatma için WAV başlığındaki örnekleme hızını kullan.
+- `?early_tts=1` ile istemci cümle bazlı ses akışını ister. Backend `stream_ready.early_tts: true` ile bu modu bildirir. `translation_audio_chunk` JSON'u `session_id`, `direction`, `segment_id`, aynı segmentte 1'den başlayan `chunk_index`, `audio_size` ve `audio_format: "wav"` alanlarını taşır. Hemen ardından ilgili binary WAV gelir. Chunk kimliğini, sırasını ve boyutunu doğrula, WAV'ı FIFO sırasıyla oynat.
+- `translation_completed` JSON’u metinleri, ölçümleri, zamanları ve varsa `transcript_id` değerini taşır. Early TTS modunda `segment_id` ve `audio_count` bulunur, sonuç ayrıca bir WAV içermez. Eski protokolde `audio_size` ve `audio_format: "wav"` alanları varsa bir sonraki mesaj aynı sonuca ait binary WAV’dır. Boyut eşleşmesini doğrula, oynatma için WAV başlığındaki örnekleme hızını kullan.
+- Early TTS `translation_failed` olayı `segment_id`, gönderilmiş WAV sayısını belirten `audio_count` ve `partial_audio` alanlarını taşıyabilir. Daha önce alınan parçalar tekrar oynatılmaz, sonraki segmentler normal işlenir. [Eklenti protokolü ve oynatma kuyruğu](browser_extension/README.md#websocket-protokolü)
 - Diğer olaylar `speech_start`, `speech_end`, `speech_discarded`, `translation_failed`, `queue_full`, `error` ve `stream_end`.
 - WebSocket’e düz metin `stop` gönderildiğinde backend son segmenti kuyruğa almayı ve kuyruğu boşaltmayı dener. Normal sonuç `stream_end/client_stopped` olayıdır ve oturum aktif kalır. REST üzerinden oturum kapatıldığında yönlere `stream_end/meeting_ended` gider ve bekleyen işler iptal edilebilir.
 

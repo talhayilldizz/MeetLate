@@ -96,7 +96,7 @@ test("uses the active web meeting for both streams without creating or stopping 
   activeSession = { id: 27, status: "active", source_language: "en", target_language: "tr", save_transcript: 1 };
   const first = connect();
   await tick();
-  assert.equal(socket.url, "ws://127.0.0.1:8000/api/streaming/27/outgoing");
+  assert.equal(socket.url, "ws://127.0.0.1:8000/api/streaming/27/outgoing?early_tts=1");
   frame(first);
   assert.deepEqual(socket.sent, []);
   ready(27);
@@ -111,7 +111,7 @@ test("uses the active web meeting for both streams without creating or stopping 
 
   const rejoined = connect();
   await tick();
-  assert.equal(socket.url, "ws://127.0.0.1:8000/api/streaming/27/outgoing");
+  assert.equal(socket.url, "ws://127.0.0.1:8000/api/streaming/27/outgoing?early_tts=1");
   ready(27);
   socket.bufferedAmount = 16 * 1024;
   frame(rejoined);
@@ -133,13 +133,13 @@ test("uses the active web meeting for both streams without creating or stopping 
   const outgoing = connect();
   await tick();
   assert.deepEqual(sockets.map(({ url }) => url).sort(), [
-    "ws://127.0.0.1:8000/api/streaming/31/incoming",
-    "ws://127.0.0.1:8000/api/streaming/31/outgoing",
+    "ws://127.0.0.1:8000/api/streaming/31/incoming?early_tts=1",
+    "ws://127.0.0.1:8000/api/streaming/31/outgoing?early_tts=1",
   ]);
   assert.deepEqual(captureRequested, { targetTabId: 2 });
   assert.equal(requests.length, requestCount + 1);
-  const inSocket = sockets.find(({ url }) => url.endsWith("/incoming"));
-  const outSocket = sockets.find(({ url }) => url.endsWith("/outgoing"));
+  const inSocket = sockets.find(({ url }) => url.endsWith("/incoming?early_tts=1"));
+  const outSocket = sockets.find(({ url }) => url.endsWith("/outgoing?early_tts=1"));
   for (const [stream, direction] of [[inSocket, "incoming"], [outSocket, "outgoing"]]) {
     stream.receive({
       type: "stream_ready", session_id: 31, direction,
@@ -191,6 +191,76 @@ test("uses the active web meeting for both streams without creating or stopping 
   assert.equal(outSocket.readyState, 3);
   assert.equal(outgoing.messages.at(-1).message, "Meetlate toplantısı sona erdi.");
   assert.equal(requests.length, requestCount + 1);
+
+  // An opted-in backend sends sentence WAVs before the final transcript.
+  const earlyIncoming = connect("incoming");
+  const earlyOutgoing = connect();
+  await tick();
+  const newInSocket = sockets.slice(2).find(({ url }) => url.includes("/incoming?"));
+  const newOutSocket = sockets.slice(2).find(({ url }) => url.includes("/outgoing?"));
+  function sendChunk(stream, direction, segment_id, chunk_index, part) {
+    stream.receive({ type: "translation_audio_chunk", session_id: 31, direction,
+      segment_id, chunk_index, audio_size: 44, audio_format: "wav" });
+    wav[43] = part;
+    stream.dispatchEvent(new MessageEvent("message", { data: wav.slice().buffer }));
+  }
+  for (const [stream, direction, panel, player] of [
+    [newInSocket, "incoming", earlyIncoming, capturePort],
+    [newOutSocket, "outgoing", earlyOutgoing, earlyOutgoing],
+  ]) {
+    stream.receive({ type: "stream_ready", session_id: 31, direction,
+      sample_rate: 16000, channels: 1, frame_bytes: 1024, early_tts: true });
+    const deliveredParts = () => player.messages.filter(({ type }) => type === "wav")
+      .map(({ audio }) => atob(audio).charCodeAt(43));
+    sendChunk(stream, direction, "early-a", 1, 1);
+    assert.deepEqual(deliveredParts(), [1]);
+    for (let part = 2; part <= 16; part++) sendChunk(stream, direction, "early-a", part, part);
+    assert.deepEqual(deliveredParts(), [1, 2, 3, 4, 5, 6]);
+    assert.ok(!panel.messages.some(({ type }) => type === "playback_queue_full"));
+    sendChunk(stream, direction, "early-a", 17, 17);
+    assert.equal(panel.messages.at(-1).type, "playback_queue_full");
+    const failure = { type: "translation_failed", direction, segment_id: "early-a", audio_count: 17, partial_audio: true };
+    stream.receive(failure);
+    assert.deepEqual(panel.messages.at(-1), failure);
+    assert.equal(stream.readyState, WebSocket.OPEN);
+
+    player.onMessage.emit({ type: "played" });
+    sendChunk(stream, direction, "early-b", 1, 18);
+    const result = { type: "translation_completed", session_id: 31, direction, segment_id: "early-b", audio_count: 1,
+      original_text: "Merhaba", translated_text: "Hello", transcript_id: 12 };
+    stream.receive(result);
+    assert.deepEqual(panel.messages.at(-1), result);
+    for (let count = 0; count < 16; count++) player.onMessage.emit({ type: "played" });
+    assert.deepEqual(deliveredParts(), [...Array.from({ length: 16 }, (_, index) => index + 1), 18]);
+    assert.equal(stream.readyState, WebSocket.OPEN);
+
+    // Leave audio pending and queued on meeting end or mid-pair connection loss.
+    for (let part = 1; part <= 8; part++) sendChunk(stream, direction, "early-c", part, part + 18);
+    const beforeClose = deliveredParts();
+    if (direction === "incoming") {
+      stream.receive({ type: "stream_end", reason: "meeting_ended" });
+      assert.equal(panel.messages.at(-1).message, "Meetlate toplantısı sona erdi.");
+    } else {
+      stream.receive({ type: "translation_audio_chunk", session_id: 31, direction, segment_id: "early-c",
+        chunk_index: 9, audio_size: 44, audio_format: "wav" });
+      stream.dispatchEvent(new CloseEvent("close", { code: 1000 }));
+    }
+    assert.equal(panel.messages.at(-1).type, "ended");
+    player.onMessage.emit({ type: "played" });
+    stream.dispatchEvent(new MessageEvent("message", { data: wav.slice().buffer }));
+    assert.deepEqual(deliveredParts(), beforeClose);
+  }
+  const restarted = connect();
+  await tick();
+  ready(31);
+  assert.ok(!restarted.messages.some(({ type }) => type === "wav"));
+  sendChunk(socket, "outgoing", "early-a", 1, 1);
+  restarted.onMessage.emit({ type: "stop", drain: true });
+  sendChunk(socket, "outgoing", "early-a", 2, 2);
+  socket.receive({ type: "translation_completed", session_id: 31, direction: "outgoing", segment_id: "early-a", audio_count: 2 });
+  assert.equal(restarted.messages.filter(({ type }) => type === "wav").length, 1);
+  socket.receive({ type: "stream_end", reason: "client_stopped" });
+  assert.equal(restarted.messages.at(-1).type, "ended");
 
   captureDenied = true;
   const failed = connect("incoming");
