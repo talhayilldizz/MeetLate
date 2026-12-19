@@ -81,7 +81,7 @@ class WhisperEngine:
                 audio,
                 language=language,
                 task="transcribe",
-                beam_size=3,
+                beam_size= 1 if model_name == "medium" else 3,
                 temperature=0.0,
                 condition_on_previous_text=False,
                 vad_filter=False
