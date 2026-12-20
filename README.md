@@ -23,8 +23,8 @@ Gereksinimler Git ve depo erişimi, Docker Desktop (Linux container), [Windows i
 ### 1. Depoyu klonla
 
 ```powershell
-git clone https://github.com/talhayilldizz/meet-translate-local.git
-Set-Location meet-translate-local
+git clone https://github.com/talhayilldizz/MeetLate.git
+Set-Location MeetLate
 ```
 
 ### 2. Ollama, TranslateGemma ve Qwen’i hazırla
