@@ -62,3 +62,28 @@ export async function apiPost<T>(endpoint: string, data?: object): Promise<T> {
 
   return response.json()
 }
+
+
+export async function apiDelete<T>(
+  endpoint: string
+): Promise<T> {
+
+  const response = await fetch(
+    `${API_BASE_URL}${endpoint}`,
+    {
+      method: 'DELETE',
+    }
+  )
+
+  if (!response.ok) {
+    const error = await response.json().catch(() => null)
+
+    throw new Error(
+      typeof error?.detail === 'string'
+        ? error.detail
+        : `API request failed: ${response.status}`
+    )
+  }
+
+  return response.json()
+}

@@ -11,6 +11,7 @@ from src.schemas.sessions_schema import SessionCreate
 from src.runtime.model_manager import model_manager
 from src.runtime.connection_manager import connection_manager
 from src.runtime.model_lifecycle import model_lifecycle_lock
+from src.runtime.downloads.download_manager import download_manager
 
 
 class SessionController:
@@ -119,13 +120,21 @@ class SessionController:
         db: AsyncSession,
         data: SessionCreate
     ):
-        if model_lifecycle_lock.locked():
+        if (
+            model_lifecycle_lock.locked()
+            or download_manager.has_active_download()
+        ):
             raise HTTPException(
                 status_code=503,
                 detail="AI models are busy. Please try again."
             )
 
         async with model_lifecycle_lock:
+            if download_manager.has_active_download():
+                raise HTTPException(
+                    status_code=503,
+                    detail="Model download is in progress"
+                )
             return await SessionController._start_session_locked(
                 db=db,
                 data=data

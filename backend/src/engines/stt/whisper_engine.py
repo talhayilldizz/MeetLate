@@ -9,7 +9,7 @@ from src.core.config import (
     STT_COMPUTE_TYPE,
     STT_CPU_THREADS
 )
-
+import shutil
 
 class WhisperEngine:
     _model = None
@@ -119,3 +119,35 @@ class WhisperEngine:
             "latency_ms": round(latency_ms, 2),
             "segments": results
         }
+
+    @classmethod
+    def delete_local_model(cls, model_name: str) -> None:
+        if model_name not in cls.SUPPORTED_MODELS:
+            raise ValueError("Unsupported Whisper model")
+
+        with cls._lock:
+            if (
+                cls._model is not None
+                and cls._model_name == model_name
+            ):
+                raise RuntimeError(
+                    "Cannot delete a loaded model"
+                )
+
+            model_path = STT_MODEL_DIR / model_name
+            if model_path.is_symlink():
+                raise RuntimeError(
+                    "Cannot delete a symbolic link"
+                )
+
+            if not model_path.exists():
+                raise FileNotFoundError(
+                    "Model is not installed"
+                )
+
+            if not model_path.is_dir():
+                raise RuntimeError(
+                    "Invalid model directory"
+                )
+
+            shutil.rmtree(model_path)

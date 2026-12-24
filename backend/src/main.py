@@ -24,6 +24,7 @@ from src.runtime.connection_manager import connection_manager
 from src.runtime.model_lifecycle import model_lifecycle_lock
 from src.runtime.model_manager import model_manager
 from src.runtime.report_task_manager import report_task_manager
+from src.runtime.downloads.download_manager import download_manager
 
 
 # Logging configuration
@@ -51,23 +52,18 @@ async def preload_on_startup():
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     logger.info("Application starting")
-
     await init_db()
     connection_manager.startup()
     model_manager.startup()
+    await download_manager.startup()
     report_task_manager.startup()
-
     preload_task = asyncio.create_task(
         preload_on_startup(),
         name="model-preload"
     )
-
     app.state.preload_task = preload_task
-
     logger.info("Application startup completed")
-
     try:
-
         yield
 
     finally:
@@ -75,26 +71,28 @@ async def lifespan(app: FastAPI):
         model_manager.begin_shutdown()
 
         try:
-            await report_task_manager.shutdown()
+            await download_manager.shutdown()
 
         finally:
-
             try:
-                if not preload_task.done():
-                    preload_task.cancel()
-                    with suppress(asyncio.CancelledError):
-
-                        await preload_task
+                await report_task_manager.shutdown()
 
             finally:
-
                 try:
-                    async with model_lifecycle_lock:
-                        await connection_manager.shutdown()
-                        await model_manager.shutdown()
+                    if not preload_task.done():
+                        preload_task.cancel()
+                        with suppress(asyncio.CancelledError):
+
+                            await preload_task
 
                 finally:
-                    await engine.dispose()
+                    try:
+                        async with model_lifecycle_lock:
+                            await connection_manager.shutdown()
+                            await model_manager.shutdown()
+
+                    finally:
+                        await engine.dispose()
 
         logger.info("Application shutdown completed")
 

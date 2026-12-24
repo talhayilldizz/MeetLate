@@ -12,6 +12,7 @@ import Meetings from "./pages/meetings/Meetings";
 import Transcripts from "./pages/transcripts/Transcripts";
 import Reports from "./pages/reports/Reports";
 import Settings from "./pages/settings/Settings";
+import Models from "./pages/models/Models";
 
 
 export default function App() {
@@ -62,12 +63,7 @@ export default function App() {
           {/* Model Management */}
           <Route
             path="models"
-            element={
-              <div>
-                <h1>Models</h1>
-                <p>Coming soon.</p>
-              </div>
-            }
+            element={<Models />}
           />
 
           {/* Settings */}
