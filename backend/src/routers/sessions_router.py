@@ -1,17 +1,13 @@
 from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
-
 from src.database.connection import get_db
-
 from src.schemas.sessions_schema import (
     SessionCreate,
     SessionResponse
 )
-
 from src.controllers.sessions_controller import (
     SessionController
 )
-
 
 router = APIRouter(
     prefix="/api/sessions",

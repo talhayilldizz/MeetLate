@@ -1,13 +1,13 @@
 import asyncio
 from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
-
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-
 from src.models.session import MeetingSession
 from src.models.settings import Settings
 from src.runtime.connection_manager import connection_manager
+from src.database.connection import AsyncSessionLocal
+
 
 model_lifecycle_lock = asyncio.Lock()
 
@@ -46,3 +46,22 @@ async def report_model_slot(
                 return
 
         await asyncio.sleep(2)
+
+@asynccontextmanager
+async def model_download_slot():
+    
+    async with model_lifecycle_lock:
+        async with AsyncSessionLocal() as db:
+            busy = (
+                connection_manager.has_connections
+                or await has_active_meeting(db)
+            )
+
+            await db.rollback()
+
+        if busy:
+            raise RuntimeError(
+                "Cannot download models during an active meeting"
+            )
+
+        yield
