@@ -25,9 +25,13 @@ Web arayüzünde dil yönünü, konuşma tanıma modelini ve kayıt tercihini se
 
 ## Ekran görüntüleri
 
-| Toplantı başlatma | Meet eklentisi | Transkriptler | Raporlar | Ayarlar |
-| :---: | :---: | :---: | :---: | :---: |
-| [<img src="docs/screenshots/overview.png" alt="Toplantı başlığı, çeviri yönü ve yerel kayıt seçimi" width="160">](docs/screenshots/overview.png) | [<img src="docs/screenshots/meet-extension.png" alt="Google Meet’te iki yönlü çeviri açıkken eklenti paneli" width="140">](docs/screenshots/meet-extension.png) | [<img src="docs/screenshots/transcripts.png" alt="Örnek görüşmenin Türkçe ve İngilizce konuşma dökümü" width="160">](docs/screenshots/transcripts.png) | [<img src="docs/screenshots/reports.png" alt="Toplantı özeti, transkript referansları ve kararlar" width="160">](docs/screenshots/reports.png) | [<img src="docs/screenshots/settings.png" alt="Çeviri dilleri, yerel kayıt ve otomatik rapor tercihleri" width="160">](docs/screenshots/settings.png) |
+| Genel bakış | Toplantı başlatma | Toplantılar | Meet eklentisi |
+| :---: | :---: | :---: | :---: |
+| [<img src="docs/screenshots/overview.png" alt="Toplantı başlatma ve sistem durumu" width="160">](docs/screenshots/overview.png) | [<img src="docs/screenshots/meeting-activity.png" alt="Toplantı başlığı, çeviri yönü ve yerel kayıt seçimi" width="160">](docs/screenshots/meeting-activity.png) | [<img src="docs/screenshots/meetings.png" alt="Toplantı geçmişi ve arama filtreleri" width="160">](docs/screenshots/meetings.png) | [<img src="docs/screenshots/meet-extension.png" alt="Google Meet’te iki yönlü çeviri açıkken eklenti paneli" width="140">](docs/screenshots/meet-extension.png) |
+
+| Transkriptler | Raporlar | Modeller | Ayarlar |
+| :---: | :---: | :---: | :---: |
+| [<img src="docs/screenshots/transcripts.png" alt="Örnek görüşmenin Türkçe ve İngilizce konuşma dökümü" width="160">](docs/screenshots/transcripts.png) | [<img src="docs/screenshots/reports.png" alt="Toplantı özeti, transkript referansları ve kararlar" width="160">](docs/screenshots/reports.png) | [<img src="docs/screenshots/models.png" alt="Donanım bilgileri ve Whisper modelleri" width="160">](docs/screenshots/models.png) | [<img src="docs/screenshots/settings.png" alt="Çeviri dilleri, yerel kayıt ve otomatik rapor tercihleri" width="160">](docs/screenshots/settings.png) |
 
 ## Temel özellikler
 
