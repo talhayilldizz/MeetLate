@@ -4,7 +4,6 @@ import {
   Video,
   FileText,
   ClipboardList,
-  Sparkles,
   BrainCircuit,
   Settings,
   ShieldCheck,
@@ -17,7 +16,6 @@ const navigation = [
   { name: 'Meetings', path: '/meetings', icon: Video },
   { name: 'Transcripts', path: '/transcripts', icon: FileText },
   { name: 'Reports', path: '/reports', icon: ClipboardList },
-  { name: 'AI Assistant', path: '/assistant', icon: Sparkles },
   { name: 'Models', path: '/models', icon: BrainCircuit },
   { name: 'Settings', path: '/settings', icon: Settings },
 ]

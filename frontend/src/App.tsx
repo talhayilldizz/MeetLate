@@ -49,17 +49,6 @@ export default function App() {
             element={<Reports />}
           />
 
-          {/* AI Assistant */}
-          <Route
-            path="assistant"
-            element={
-              <div>
-                <h1>AI Assistant</h1>
-                <p>Coming soon.</p>
-              </div>
-            }
-          />
-
           {/* Model Management */}
           <Route
             path="models"
