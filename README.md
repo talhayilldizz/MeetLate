@@ -27,7 +27,7 @@ Web arayüzünde dil yönünü, konuşma tanıma modelini ve kayıt tercihini se
 
 | Genel bakış | Toplantı başlatma | Toplantılar | Meet eklentisi |
 | :---: | :---: | :---: | :---: |
-| [<img src="docs/screenshots/overview.png" alt="Toplantı başlatma ve sistem durumu" width="160">](docs/screenshots/overview.png) | [<img src="docs/screenshots/meeting-activity.png" alt="Toplantı başlığı, çeviri yönü ve yerel kayıt seçimi" width="160">](docs/screenshots/meeting-activity.png) | [<img src="docs/screenshots/meetings.png" alt="Toplantı geçmişi ve arama filtreleri" width="160">](docs/screenshots/meetings.png) | [<img src="docs/screenshots/meet-extension.png" alt="Google Meet’te iki yönlü çeviri açıkken eklenti paneli" width="140">](docs/screenshots/meet-extension.png) |
+| [<img src="docs/screenshots/overview-dashboard.png" alt="Toplantı başlatma ve sistem durumu" width="160">](docs/screenshots/overview-dashboard.png) | [<img src="docs/screenshots/meeting-activity.png" alt="Toplantı başlığı, çeviri yönü ve yerel kayıt seçimi" width="160">](docs/screenshots/meeting-activity.png) | [<img src="docs/screenshots/meetings.png" alt="Toplantı geçmişi ve arama filtreleri" width="160">](docs/screenshots/meetings.png) | [<img src="docs/screenshots/meet-extension.png" alt="Google Meet’te iki yönlü çeviri açıkken eklenti paneli" width="140">](docs/screenshots/meet-extension.png) |
 
 | Transkriptler | Raporlar | Modeller | Ayarlar |
 | :---: | :---: | :---: | :---: |
